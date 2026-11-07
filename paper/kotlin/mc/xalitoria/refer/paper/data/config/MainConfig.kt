@@ -1,9 +1,9 @@
 package mc.xalitoria.refer.paper.data.config
 
 import com.charleskorn.kaml.YamlComment
+import com.xalitoria.util.config.DatabaseConfig
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
-import mc.xalitoria.util.config.DatabaseConfig
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 

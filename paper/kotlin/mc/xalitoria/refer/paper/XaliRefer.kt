@@ -1,5 +1,7 @@
 package mc.xalitoria.refer.paper
 
+import com.xalitoria.util.config.YamlFile
+import com.xalitoria.util.message.*
 import io.papermc.paper.plugin.lifecycle.event.types.LifecycleEvents
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
@@ -18,8 +20,6 @@ import mc.xalitoria.refer.paper.listener.PlayerListener
 import mc.xalitoria.refer.paper.playtime.ActivityListener
 import mc.xalitoria.refer.paper.proxy.ProxyLink
 import mc.xalitoria.refer.paper.service.ReferralService
-import mc.xalitoria.util.config.YamlFile
-import mc.xalitoria.util.message.*
 import org.bukkit.permissions.Permission
 import org.bukkit.permissions.PermissionDefault
 import org.bukkit.plugin.java.JavaPlugin

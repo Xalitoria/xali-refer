@@ -5,8 +5,8 @@ import com.velocitypowered.api.event.connection.PluginMessageEvent
 import com.velocitypowered.api.event.player.ServerPostConnectEvent
 import com.velocitypowered.api.proxy.ProxyServer
 import com.velocitypowered.api.proxy.messages.MinecraftChannelIdentifier
-import mc.xalitoria.refer.protocol.Joined
-import mc.xalitoria.refer.protocol.Protocol
+import com.xalitoria.refer.protocol.Joined
+import com.xalitoria.refer.protocol.Protocol
 import org.slf4j.Logger
 import java.nio.file.Path
 import kotlin.io.path.createDirectories

@@ -1,9 +1,9 @@
+import com.xalitoria.util.config.DatabaseType
+import com.xalitoria.util.config.YamlFile
+import com.xalitoria.util.config.databaseType
 import mc.xalitoria.refer.paper.data.config.MainConfig
 import mc.xalitoria.refer.paper.data.config.MessageConfig
 import mc.xalitoria.refer.paper.playtime.Rules
-import mc.xalitoria.util.config.DatabaseType
-import mc.xalitoria.util.config.YamlFile
-import mc.xalitoria.util.config.databaseType
 import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertEquals

@@ -1,9 +1,9 @@
 package mc.xalitoria.refer.paper.listener
 
+import com.xalitoria.util.message.fail
 import kotlinx.coroutines.launch
 import mc.xalitoria.refer.paper.XaliRefer
 import mc.xalitoria.refer.paper.XaliRefer.Companion.debug
-import mc.xalitoria.util.message.fail
 import org.bukkit.event.EventHandler
 import org.bukkit.event.Listener
 import org.bukkit.event.player.AsyncPlayerPreLoginEvent

@@ -2,12 +2,12 @@ package mc.xalitoria.refer.paper.proxy
 
 import com.charleskorn.kaml.Yaml
 import com.charleskorn.kaml.YamlConfiguration
+import com.xalitoria.refer.protocol.Protocol
+import com.xalitoria.util.message.fail
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 import mc.xalitoria.refer.paper.XaliRefer
 import mc.xalitoria.refer.paper.XaliRefer.Companion.debug
-import mc.xalitoria.refer.protocol.Protocol
-import mc.xalitoria.util.message.fail
 import org.bukkit.entity.Player
 import org.bukkit.plugin.messaging.PluginMessageListener
 import kotlin.io.path.readText

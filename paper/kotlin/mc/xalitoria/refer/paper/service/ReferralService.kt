@@ -1,5 +1,7 @@
 package mc.xalitoria.refer.paper.service
 
+import com.xalitoria.util.message.fail
+import com.xalitoria.util.message.send
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -14,8 +16,6 @@ import mc.xalitoria.refer.paper.data.model.Ranked
 import mc.xalitoria.refer.paper.playtime.PlaytimeTracker
 import mc.xalitoria.refer.paper.playtime.Rules
 import mc.xalitoria.refer.paper.playtime.Session
-import mc.xalitoria.util.message.fail
-import mc.xalitoria.util.message.send
 import org.bukkit.entity.Player
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicReference

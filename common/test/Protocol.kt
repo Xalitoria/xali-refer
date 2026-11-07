@@ -1,5 +1,5 @@
-import mc.xalitoria.refer.protocol.Joined
-import mc.xalitoria.refer.protocol.Protocol
+import com.xalitoria.refer.protocol.Joined
+import com.xalitoria.refer.protocol.Protocol
 import java.util.UUID
 import kotlin.test.Test
 import kotlin.test.assertEquals

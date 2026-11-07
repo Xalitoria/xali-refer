@@ -6,6 +6,9 @@ import com.mojang.brigadier.arguments.StringArgumentType
 import com.mojang.brigadier.builder.LiteralArgumentBuilder
 import com.mojang.brigadier.builder.RequiredArgumentBuilder
 import com.mojang.brigadier.context.CommandContext
+import com.xalitoria.util.message.fail
+import com.xalitoria.util.message.pass
+import com.xalitoria.util.message.send
 import io.papermc.paper.command.brigadier.CommandSourceStack
 import io.papermc.paper.command.brigadier.Commands
 import kotlinx.coroutines.launch
@@ -18,9 +21,6 @@ import mc.xalitoria.refer.paper.data.db.repository.ReferralRepository
 import mc.xalitoria.refer.paper.data.model.Profile
 import mc.xalitoria.refer.paper.data.model.Referral
 import mc.xalitoria.refer.paper.service.ReferralService
-import mc.xalitoria.util.message.fail
-import mc.xalitoria.util.message.pass
-import mc.xalitoria.util.message.send
 import org.bukkit.command.CommandSender
 import org.bukkit.entity.Player
 import java.time.Instant

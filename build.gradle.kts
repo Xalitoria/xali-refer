@@ -9,8 +9,14 @@ plugins {
 }
 
 subprojects {
-    group = "mc.xalitoria.refer"
-    version = "0.1.1"
+    // Named for the package of what the module holds, see the Packages section of the root README.
+    group = when (name) {
+        "common" -> "com.xalitoria.refer"
+        "paper" -> "mc.xalitoria.refer.paper"
+        "velocity" -> "mc.xalitoria.refer.velocity"
+        else -> error("No group for $path")
+    }
+    version = "0.2.0"
 }
 
 tasks.named("build") {

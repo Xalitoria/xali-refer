@@ -1,4 +1,4 @@
-package mc.xalitoria.refer.protocol
+package com.xalitoria.refer.protocol
 
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream

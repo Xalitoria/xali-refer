@@ -49,8 +49,8 @@ are in `refer/build.gradle.kts`.
 
 1. The new player connects with `audizian.xalitoria.com`. Velocity knows the address they typed (a server behind it sees only
    the proxy's), and sends it, signed, to the server they land on. Without a proxy the server takes it from the connection.
-2. The server finds the player the first part of the address names (case does not matter) among the players it has seen,
-   and records the referral. A player is referred **once, ever**, by whoever came first. It is refused when the referrer
+2. The server finds the player the first part of the address names (case does not matter) among the players it has seen
+   (or, for one who last played before the plugin was installed, that the server remembers), and records the referral. A player is referred **once, ever**, by whoever came first. It is refused when the referrer
    is the player themselves (they are told so, once per visit to the network), is unknown, or when the player first joined longer ago than `referral.window`.
    Alts are allowed: accounts that share an address are logged for a person to review (see [the address log](#the-address-log)).
 3. While the referred player plays, their active time is counted and written to the database.
@@ -108,6 +108,7 @@ names the setting.
 | `language` | `en-us` | The file in `language/` that messages are read from. |
 | `domain` | `xalitoria.com` | Addresses are `<player>.<domain>`. |
 | `referral.window` | `1d` | How long after first joining a player can still be referred. `0s` for no limit. |
+| `referral.reserved` | `www`, `play`, `mc` | Names that are addresses of the server, not players: `play.xalitoria.com` is no referral and says nothing. Add the ones you use. |
 | `playtime.requirement` | `2h` | Active time a referred player needs. |
 | `playtime.afk-threshold` | `30s` | Time without a sign of play after which a player is AFK. |
 | `playtime.check-interval` | `5s` | How often watched players are looked at. Not longer than the AFK threshold. |

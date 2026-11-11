@@ -69,7 +69,6 @@ class XaliRefer : JavaPlugin() {
 
         // Everyone may see their referrals unless a permissions plugin says otherwise.
         pm.addPermission(Permission(Permissions.USE, PermissionDefault.TRUE))
-        pm.addPermission(Permission(Permissions.LIST_OTHERS, PermissionDefault.OP))
         pm.addPermission(Permission(Permissions.ADMIN, PermissionDefault.OP))
         pm.addPermission(Permission(Permissions.LOG, PermissionDefault.OP))
         pm.addPermission(Permission(Permissions.REVIEW, PermissionDefault.OP))
@@ -110,7 +109,7 @@ class XaliRefer : JavaPlugin() {
             // Plugin threads are about to stop, so what the watched players earned is written now, with a bound on the wait.
             val sessions = service.tracker.stopAll()
             runBlocking {
-                withTimeoutOrNull(SHUTDOWN_SAVE_MILLIS) { sessions.forEach { service.save(it) } }
+                withTimeoutOrNull(SHUTDOWN_SAVE_MILLIS) { sessions.forEach { service.save(it, final = true) } }
                     ?: logger.warning("Saving the playtime of ${sessions.size} players took too long; the last minutes were not saved")
             }
         }

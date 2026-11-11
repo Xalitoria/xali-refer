@@ -46,6 +46,11 @@ data class MainConfig(
             "0s has no limit, which lets players who have been here for years claim a referral.",
         )
         val window: String = "1d",
+        @YamlComment(
+            "Names that are addresses of the server, not players: joining with play.<domain> is no referral and says nothing.",
+            "A player with one of these names can't be referred to.",
+        )
+        val reserved: List<String> = ["www", "play", "mc"],
     ) {
         fun window(): Duration = duration("referral.window", window)
     }

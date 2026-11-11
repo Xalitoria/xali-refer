@@ -1,11 +1,8 @@
 package mc.xalitoria.refer.paper.data.constants
 
 object Permissions {
-    /** `/refer info`, `ip`, `top` and `list` for oneself. */
+    /** `/refer info`, `ip`, `top` and `list`. */
     const val USE = "xalirefer.use"
-
-    /** `/refer list` for another player. */
-    const val LIST_OTHERS = "xalirefer.list.others"
 
     const val ADMIN = "xalirefer.admin"
 

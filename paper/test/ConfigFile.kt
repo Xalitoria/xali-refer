@@ -20,6 +20,7 @@ class ConfigFile {
         assertEquals(7200, config.playtime.requirement().inWholeSeconds)
         assertEquals(30, config.playtime.afkThreshold().inWholeSeconds)
         assertEquals(86_400, config.referral.window().inWholeSeconds)
+        assertEquals(["www", "play", "mc"], config.referral.reserved)
         assertEquals(DatabaseType.SQLITE, config.database.databaseType)
         assertEquals("xalirefer_", config.database.tablePrefix)
         val rules = Rules.of(config.playtime)

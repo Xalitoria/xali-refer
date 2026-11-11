@@ -97,10 +97,14 @@ class ReferralService(private val plugin: XaliRefer) {
      */
     suspend fun refer(player: Player, host: String, firstPlayed: Long) {
         val name = referrerName(host) ?: return
+        // An address of the server itself (play.xalitoria.com) is nobody's referral, and not worth a message.
+        if (name in config.referral.reserved.map { it.trim().lowercase() }) return
         val uuid = player.uniqueId
         debug("{0} joined with the address of {1}", player.name, name)
 
-        val referrer = PlayerRepository.byName(name)
+        // The proxy's message can arrive before arrive() has written the player's row, and their own address has to find them.
+        PlayerRepository.seen(uuid, player.name)
+        val referrer = PlayerRepository.byName(name) ?: knownToServer(name)
         if (referrer == null) {
             player send msg.referral.unknownReferrer(name)
             return
@@ -124,20 +128,36 @@ class ReferralService(private val plugin: XaliRefer) {
         }
     }
 
+    /**
+     * A player this server has had that the database has not seen yet, such as one who last played before the plugin was
+     * installed: found in the server's own name cache, and added. Null when the server doesn't know the name either, or
+     * the name belongs to someone who never played.
+     */
+    private suspend fun knownToServer(name: String): Profile? {
+        val offline = plugin.server.getOfflinePlayerIfCached(name)?.takeIf { it.hasPlayedBefore() } ?: return null
+        val profile = Profile(offline.uniqueId, offline.name ?: name)
+        PlayerRepository.seen(profile.uuid, profile.name)
+        debug("{0} was not in the database; added from the server's cache", profile.name)
+        return profile
+    }
+
     /** The player leaves: their time is judged one last time and saved. Runs on the player's thread. */
     fun leave(player: Player) {
         val session = tracker.stop(player.uniqueId, player) ?: return
-        plugin.scope.launch { save(session) }
+        plugin.scope.launch { save(session, final = true) }
     }
 
     // --- Playing ---------------------------------------------------------------------------------------------
 
     /**
      * Writes down the time [session] has earned, and completes the referral if it is enough. One save at a time per
-     * player; a second one asked for meanwhile is skipped, as the next one carries what it would have.
+     * player. A second one asked for meanwhile is skipped, as the next one carries what it would have; but a [final] one
+     * (the player left, the server stops) has no next one, so it waits its turn.
      */
-    suspend fun save(session: Session) {
-        if (!session.saving.compareAndSet(false, true)) return
+    suspend fun save(session: Session, final: Boolean = false) {
+        if (final) {
+            while (!session.saving.compareAndSet(false, true)) delay(FINAL_SAVE_WAIT_MILLIS)
+        } else if (!session.saving.compareAndSet(false, true)) return
         try {
             val millis = session.take()
             val total = try {
@@ -162,7 +182,7 @@ class ReferralService(private val plugin: XaliRefer) {
     /** Saves every player being watched, for [XaliRefer.onDisable] and `/refer admin save`. Returns how many there were. */
     suspend fun saveAll(): Int {
         val sessions = tracker.tracked.toList()
-        sessions.forEach { save(it) }
+        sessions.forEach { save(it, final = true) }
         return sessions.size
     }
 
@@ -261,6 +281,7 @@ class ReferralService(private val plugin: XaliRefer) {
 
     companion object {
         private val NAME = Regex("[a-z0-9_]{1,24}")
+        private const val FINAL_SAVE_WAIT_MILLIS = 10L
 
         /**
          * The player named by the first part of [host] when it is a subdomain of [domain], in any case and with or

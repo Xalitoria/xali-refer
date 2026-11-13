@@ -16,8 +16,11 @@ dependencies {
     // Folia's API is Paper's plus the regionised scheduler, so it covers both platforms.
     compileOnly(libs.folia.api)
     compileOnly(libs.placeholderapi)
+    // XaliPlaytime provides this at run time (its jar carries the API); it is a required plugin.
+    compileOnly(libs.xali.playtime.api)
     testImplementation(libs.xalicraft.util)
     testImplementation(libs.folia.api)
+    testImplementation(libs.xali.playtime.api)
     testImplementation(libs.bundles.database)
     testImplementation(libs.bundles.exposed)
 }

@@ -34,7 +34,7 @@ import kotlin.math.max
  */
 class ReferCommand(private val plugin: XaliRefer) {
     val label = "xalirefer"
-    val aliases = listOf("refer", "referral", "xrefer", "xref", "xreferral", "xalireferral")
+    val aliases = listOf("refer", "xrefer", "referral", "xreferral", "ref", "xref", "xalireferral")
     val description = "Referrals: share your address, see how your referrals are doing"
 
     private companion object {
@@ -91,12 +91,11 @@ class ReferCommand(private val plugin: XaliRefer) {
         )
         .then(log())
         .then(Commands.literal("raffle").executes { run(it) { sender -> raffle(sender) } })
-        .then(Commands.literal("save").executes { run(it) { sender -> save(sender) } })
         .then(Commands.literal("reload").executes { run(it) { sender -> reload(sender) } })
         .then(Commands.literal("debug").executes {
             run(it) { sender ->
                 val on = plugin.toggleDebug()
-                sender pass if (on) msg.commands.debugOn else msg.commands.debugOff
+                sender send msg.commands.debug.get(on)
             }
         })
 
@@ -203,7 +202,7 @@ class ReferCommand(private val plugin: XaliRefer) {
             if (referral == null) sender send msg.info.noReferral
             else if (referral.isRemoved) sender send msg.info.referralRemoved
             else if (!referral.isRedeemed) {
-                val millis = service.tracker.session(profile.uuid)?.total() ?: referral.playtimeMillis
+                val millis = service.progress(referral)
                 val referrer = PlayerRepository.get(referral.referrer)?.name ?: "?"
                 sender send msg.info.progress(referrer, service.words(millis / 1000), service.words(plugin.config.data.playtime.requirement().inWholeSeconds))
             }
@@ -233,7 +232,7 @@ class ReferCommand(private val plugin: XaliRefer) {
         for (entry in ReferralRepository.byReferrer(profile.uuid, (shown - 1L) * perPage, perPage)) {
             val referral = entry.referral
             val status = if (referral.isRemoved) msg.info.listRemoved else if (referral.isRedeemed) msg.info.listDone else {
-                val millis = service.tracker.session(referral.referred)?.total() ?: referral.playtimeMillis
+                val millis = service.progress(referral)
                 msg.info.listProgress(service.words(millis / 1000), service.words(required))
             }
             sender send msg.info.listEntry(entry.referredName, status)
@@ -249,8 +248,8 @@ class ReferCommand(private val plugin: XaliRefer) {
 
     private fun bonus(sender: CommandSender, name: String, amount: Int) = async(sender) {
         val profile = find(sender, name) ?: return@async
-        ReferralRepository.addBonus(profile.uuid, profile.name, amount)
-        val total = ReferralRepository.standing(profile.uuid, profile.name).total
+        // The bonus itself, which may be below zero: the total a player is ranked by never is.
+        val total = ReferralRepository.addBonus(profile.uuid, profile.name, amount)
         debug("{0} changed the bonus of {1} by {2}", sender.name, profile.name, amount)
         sender pass if (amount > 0) msg.admin.given(profile.name, amount, total) else msg.admin.taken(profile.name, -amount, total)
         service.refreshBoard()
@@ -337,7 +336,7 @@ class ReferCommand(private val plugin: XaliRefer) {
         referral == null -> msg.log.statusNone
         referral.redeemed != null -> msg.log.statusDone(time(referral.redeemed), service.words(referral.playtimeMillis / 1000))
         else -> {
-            val millis = service.tracker.session(referral.referred)?.total() ?: referral.playtimeMillis
+            val millis = service.progress(referral)
             msg.log.statusOpen(service.words(millis / 1000), service.words(plugin.config.data.playtime.requirement().inWholeSeconds))
         }
     }
@@ -348,10 +347,6 @@ class ReferCommand(private val plugin: XaliRefer) {
         service.refreshBoard()
         val winner = ReferralService.draw(service.leaderboard())
         if (winner == null) sender fail msg.admin.noWinner else sender pass msg.admin.raffle(winner.name)
-    }
-
-    private fun save(sender: CommandSender) = async(sender) {
-        sender pass msg.admin.saved(service.saveAll())
     }
 
     private fun reload(sender: CommandSender) {

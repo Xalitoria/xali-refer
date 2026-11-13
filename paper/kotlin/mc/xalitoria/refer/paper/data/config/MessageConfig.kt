@@ -1,8 +1,14 @@
 package mc.xalitoria.refer.paper.data.config
 
+import com.charleskorn.kaml.YamlComment
+import com.xalitoria.util.message.TimeWords
 import com.xalitoria.util.message.formatArgs
+import com.xalitoria.util.serial.message.State
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+
+/** What every heading starts with: the same colors in every Xali plugin. */
+private const val HEAD = "{#a0a>}&lXALI{#fff<}&f&lREFER &7>"
 
 /** Every message the plugin sends, in `language/<language>.yml`. `{0}`, `{1}`... are filled in by the plugin. */
 @Serializable
@@ -12,7 +18,8 @@ data class MessageConfig(
     val info: Info = Info(),
     val admin: Admin = Admin(),
     val log: Log = Log(),
-    val words: Words = Words(),
+    @YamlComment("The units of a time such as \"1 hour 5 minutes\": the words of the language, and what goes between the parts.")
+    val words: TimeWords = TimeWords(),
 ) {
     @Serializable
     data class Commands(
@@ -26,7 +33,7 @@ data class MessageConfig(
         private val notANumber: String = "{0} is not a number.",
         private val usage: String = "Usage: {0}",
         private val help: String = """
-            {#80f>}&lXALI{#88f<}&f&lREFER &7> &dHELP
+            $HEAD &dHELP
             &d/{0} &r- your referral address and how your referrals are doing
             &d/{0} &rinfo [player] &7- the same for another player
             &d/{0} &rip &7- the address to share
@@ -40,16 +47,13 @@ data class MessageConfig(
             &d/{0} &radmin log player|alts <player> [page] &7- the addresses a player joined from, and the accounts sharing them
             &d/{0} &radmin log ip <address> [page] &7- the accounts that joined from an address (quote an IPv6 one)
             &d/{0} &radmin log remove|restore <player> &7- take a player's referral out of the count, or put it back
-            &d/{0} &radmin save &7- write the progress of players online to the database
             &d/{0} &radmin reload|debug
         """.trimIndent(),
         val reload: String = "Configuration reloaded.",
         @SerialName("reload-failed")
         private val reloadFailed: String = "The configuration was not reloaded: {0}",
-        @SerialName("debug-on")
-        val debugOn: String = "Debug logging is on.",
-        @SerialName("debug-off")
-        val debugOff: String = "Debug logging is off.",
+        @YamlComment("Said when /<command> admin debug turns the debug log on or off.")
+        val debug: State = State("Debug logging is on.", "Debug logging is off."),
         @SerialName("unexpected-error")
         val unexpectedError: String = "An unexpected error occurred. Please try again.",
     ) {
@@ -63,7 +67,7 @@ data class MessageConfig(
 
     @Serializable
     data class Referral(
-        private val joined: String = "{#80f>}&lXALI{#88f<}&f&lREFER &7> You joined with {0}'s referral. Play for {1} and they get a point!",
+        private val joined: String = "$HEAD You joined with {0}'s referral. Play for {1} and they get a point!",
         @SerialName("unknown-referrer")
         private val unknownReferrer: String = "&c{0} has not played here, so the referral doesn't count.",
         val self: String = "&cYou can't use your own referral.",
@@ -71,11 +75,11 @@ data class MessageConfig(
         private val tooLate: String = "&cReferrals only count for players who joined in the last {0}.",
         @SerialName("already-referred")
         val alreadyReferred: String = "&cYou have been referred already.",
-        private val completed: String = "{#80f>}&lXALI{#88f<}&f&lREFER &7> &aYou have redeemed &f{0}&a's referral!",
+        private val completed: String = "$HEAD &aYou have redeemed &f{0}&a's referral!",
         @SerialName("completed-referrer")
-        private val completedReferrer: String = "{#80f>}&lXALI{#88f<}&f&lREFER &7> &f{0} &ahas redeemed your referral! You have &f{1}&a.",
+        private val completedReferrer: String = "$HEAD &f{0} &ahas redeemed your referral! You have &f{1}&a.",
         @SerialName("completed-while-away")
-        private val completedWhileAway: String = "{#80f>}&lXALI{#88f<}&f&lREFER &7> &aWhile you were away &f{0} &areferrals were redeemed: &f{1}",
+        private val completedWhileAway: String = "$HEAD &aWhile you were away &f{0} &areferrals were redeemed: &f{1}",
     ) {
         fun joined(referrer: String, requirement: String): String = joined.formatArgs(referrer, requirement)
         fun unknownReferrer(name: String): String = unknownReferrer.formatArgs(name)
@@ -87,7 +91,7 @@ data class MessageConfig(
 
     @Serializable
     data class Info(
-        private val header: String = "{#80f>}&lXALI{#88f<}&f&lREFER &7> &d{0}",
+        private val header: String = "$HEAD &d{0}",
         private val address: String = "&dAddress: &f{0}",
         private val count: String = "&dReferrals: &f{0} &7({1} from players, {2} bonus)",
         private val position: String = "&dPosition: &f#{0}",
@@ -97,13 +101,13 @@ data class MessageConfig(
         @SerialName("no-referral")
         val noReferral: String = "&7No one referred you.",
         @SerialName("top-header")
-        private val topHeader: String = "{#80f>}&lXALI{#88f<}&f&lREFER &7> &dTop referrers &7({0}/{1})",
+        private val topHeader: String = "$HEAD &dTop referrers &7({0}/{1})",
         @SerialName("top-entry")
         private val topEntry: String = "&d#{0} &f{1} &7- {2}",
         @SerialName("top-empty")
         val topEmpty: String = "&7Nobody has referred anyone yet.",
         @SerialName("list-header")
-        private val listHeader: String = "{#80f>}&lXALI{#88f<}&f&lREFER &7> &d{0}'s referrals &7({1}/{2})",
+        private val listHeader: String = "$HEAD &d{0}'s referrals &7({1}/{2})",
         @SerialName("list-entry")
         private val listEntry: String = "  &f{0} &7- {1}",
         @SerialName("list-done")
@@ -144,7 +148,6 @@ data class MessageConfig(
         private val referralRemoved: String = "&c{0}'s referral is removed from the count. Restore it first.",
         @SerialName("no-winner")
         val noWinner: String = "&cNo one has a referral to draw.",
-        private val saved: String = "&aSaved the progress of {0} players.",
     ) {
         fun given(player: String, amount: Int, total: Int): String = given.formatArgs(player, amount, total)
         fun taken(player: String, amount: Int, total: Int): String = taken.formatArgs(player, amount, total)
@@ -153,18 +156,17 @@ data class MessageConfig(
         fun notReferred(player: String): String = notReferred.formatArgs(player)
         fun alreadyRedeemed(player: String): String = alreadyRedeemed.formatArgs(player)
         fun raffle(player: String): String = raffle.formatArgs(player)
-        fun saved(count: Int): String = saved.formatArgs(count)
     }
 
     /** `/refer admin log`. A time is written `yyyy-MM-dd HH:mm` in the server's time zone. */
     @Serializable
     data class Log(
         @SerialName("player-header")
-        private val playerHeader: String = "{#80f>}&lXALI{#88f<}&f&lREFER &7> &d{0}'s addresses &7({1}/{2})",
+        private val playerHeader: String = "$HEAD &d{0}'s addresses &7({1}/{2})",
         @SerialName("ip-header")
-        private val ipHeader: String = "{#80f>}&lXALI{#88f<}&f&lREFER &7> &dAccounts on {0} &7({1}/{2})",
+        private val ipHeader: String = "$HEAD &dAccounts on {0} &7({1}/{2})",
         @SerialName("alts-header")
-        private val altsHeader: String = "{#80f>}&lXALI{#88f<}&f&lREFER &7> &d{0}'s alts &7({1}/{2})",
+        private val altsHeader: String = "$HEAD &d{0}'s alts &7({1}/{2})",
         @SerialName("player-entry")
         private val playerEntry: String = "  &f{0} &7- first {1}, last {2}",
         @SerialName("account-entry")
@@ -207,34 +209,5 @@ data class MessageConfig(
         fun alreadyRemoved(player: String): String = alreadyRemoved.formatArgs(player)
         fun notRemoved(player: String): String = notRemoved.formatArgs(player)
         fun badAddress(text: String): String = badAddress.formatArgs(text)
-    }
-
-    /** The units of a time such as "1 hour 5 minutes". */
-    @Serializable
-    data class Words(
-        val day: String = "day",
-        val days: String = "days",
-        val hour: String = "hour",
-        val hours: String = "hours",
-        val minute: String = "minute",
-        val minutes: String = "minutes",
-        val second: String = "second",
-        val seconds: String = "seconds",
-        val unknown: String = "unknown",
-    ) {
-        /** [totalSeconds] as words, such as "1 hour 5 minutes"; "0 seconds" for nothing. */
-        fun duration(totalSeconds: Long): String {
-            var left = totalSeconds.coerceAtLeast(0)
-            val parts = ArrayList<String>(4)
-            for ([size, one, many] in units) {
-                val count = left / size
-                left %= size
-                if (count > 0) parts += "$count ${if (count == 1L) one else many}"
-            }
-            return parts.joinToString(" ").ifEmpty { "0 $seconds" }
-        }
-
-        private val units: List<Triple<Long, String, String>>
-            get() = [Triple(86_400L, day, days), Triple(3_600L, hour, hours), Triple(60L, minute, minutes), Triple(1L, second, seconds)]
     }
 }

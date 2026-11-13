@@ -13,43 +13,37 @@ import mc.xalitoria.refer.paper.data.db.repository.IpRepository
 import mc.xalitoria.refer.paper.data.db.repository.PlayerRepository
 import mc.xalitoria.refer.paper.data.db.repository.ReferralRepository
 import mc.xalitoria.refer.paper.data.model.Profile
+import mc.xalitoria.refer.paper.data.model.Referral
 import mc.xalitoria.refer.paper.data.model.Ranked
-import mc.xalitoria.refer.paper.playtime.PlaytimeTracker
-import mc.xalitoria.refer.paper.playtime.Rules
-import mc.xalitoria.refer.paper.playtime.Session
+import net.xalitoria.playtime.PlaytimeListener
 import org.bukkit.entity.Player
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.random.Random
 
 /**
- * What a referral goes through: the player joins with an address ([refer]), plays ([PlaytimeTracker] counts the active
- * time, [save] writes it down) and the referral is complete once they have played long enough ([complete]).
+ * What a referral goes through: the player joins with an address ([refer]), plays (XaliPlaytime counts the active time and
+ * hands it over to [credit]) and the referral is complete once they have played long enough ([complete]).
  */
 class ReferralService(private val plugin: XaliRefer) {
-    val tracker = PlaytimeTracker(plugin, Rules.of(plugin.config.data.playtime))
-
     private val board = AtomicReference<List<Ranked>>(emptyList())
+
+    /**
+     * The active milliseconds the database has for each player who is online and has a referral to finish. Placeholders are
+     * asked on a region thread, which must not wait for the database, so what they show comes from here.
+     */
+    private val open = ConcurrentHashMap<UUID, Long>()
 
     private val config get() = plugin.config.data
     private val msg get() = plugin.messageConfig.data
 
-    /** Brings the rules up to date after the configuration changed. Players being watched keep the rules they started with. */
-    fun configure() {
-        tracker.rules = Rules.of(config.playtime)
-        tracker.requirement = config.playtime.requirement().inWholeMilliseconds
-    }
+    /** Active milliseconds a referral needs. */
+    val required: Long get() = config.playtime.requirement().inWholeMilliseconds
 
     fun start() {
-        configure()
-        tracker.onReached = { session -> plugin.scope.launch { save(session) } }
-        // Both loops read their interval anew each time, so a reload changes them without restarting anything.
-        plugin.scope.launch {
-            while (isActive) {
-                delay(config.playtime.saveInterval())
-                tracker.tracked.forEach { session -> plugin.scope.launch { save(session) } }
-            }
-        }
+        plugin.playtime.addListener(plugin, PlaytimeListener { player, millis -> plugin.scope.launch { credit(player, millis) } })
+        // The loop reads its interval anew each time, so a reload changes it without restarting anything.
         plugin.scope.launch {
             while (isActive) {
                 refreshBoard()
@@ -81,8 +75,8 @@ class ReferralService(private val plugin: XaliRefer) {
 
         val referral = ReferralRepository.get(uuid)
         if (referral != null && !referral.isRedeemed && !referral.isRemoved) {
-            tracker.start(player, referral.referrer, referral.playtimeMillis)
-            debug("{0} is finishing a referral: {1} ms of {2}", player.name, referral.playtimeMillis, tracker.requirement)
+            open[uuid] = referral.playtimeMillis
+            debug("{0} is finishing a referral: {1} ms of {2}", player.name, referral.playtimeMillis, required)
         }
 
         val completed = ReferralRepository.takeUnannounced(uuid)
@@ -121,7 +115,7 @@ class ReferralService(private val plugin: XaliRefer) {
         }
         when (val claim = ReferralRepository.claim(uuid, player.name, referrer.uuid)) {
             Claim.Created -> {
-                tracker.start(player, referrer.uuid, 0)
+                open[uuid] = 0
                 player send msg.referral.joined(referrer.name, words(config.playtime.requirement().inWholeSeconds))
             }
             // The same address again is what every later join with it is; only another referrer is worth saying.
@@ -142,50 +136,45 @@ class ReferralService(private val plugin: XaliRefer) {
         return profile
     }
 
-    /** The player leaves: their time is judged one last time and saved. Runs on the player's thread. */
-    fun leave(player: Player) {
-        val session = tracker.stop(player.uniqueId, player) ?: return
-        plugin.scope.launch { save(session, final = true) }
+    /** The player leaves; what they earned since the last credit still arrives, and is counted. */
+    fun leave(uuid: UUID) {
+        open.remove(uuid)
     }
 
     // --- Playing ---------------------------------------------------------------------------------------------
 
     /**
-     * Writes down the time [session] has earned, and completes the referral if it is enough. One save at a time per
-     * player. A second one asked for meanwhile is skipped, as the next one carries what it would have; but a [final] one
-     * (the player left, the server stops) has no next one, so it waits its turn.
+     * XaliPlaytime counted [millis] of active time for [player] and saved it: adds it to their referral, if they have an open
+     * one, and completes it if it is enough. One guarded statement, so a second server or an admin completing it at the same
+     * time cannot count it twice. Players without a referral cost one lookup.
      */
-    suspend fun save(session: Session, final: Boolean = false) {
-        if (final) {
-            while (!session.saving.compareAndSet(false, true)) delay(FINAL_SAVE_WAIT_MILLIS)
-        } else if (!session.saving.compareAndSet(false, true)) return
-        try {
-            val millis = session.take()
-            val total = try {
-                ReferralRepository.addPlaytime(session.player, millis)
-            } catch (e: Exception) {
-                session.giveBack(millis)
-                plugin.logger.fail("Failed to save the playtime of ${session.player}", e)
-                return
-            }
-            if (total == null) {
-                // There is no open referral any more: completed from another server, or by an admin.
-                tracker.stop(session.player)
-                return
-            }
-            session.synced(total)
-            if (total >= tracker.requirement) complete(session.player)
-        } finally {
-            session.saving.set(false)
+    suspend fun credit(player: UUID, millis: Long) {
+        val total = try {
+            ReferralRepository.addPlaytime(player, millis)
+        } catch (e: Exception) {
+            plugin.logger.fail("Failed to save the playtime of $player", e)
+            return
         }
+        if (total == null) {
+            // There is no open referral: none, completed from another server, or removed.
+            open.remove(player)
+            return
+        }
+        open.computeIfPresent(player) { _, _ -> total }
+        if (total >= required) complete(player)
     }
 
-    /** Saves every player being watched, for [XaliRefer.onDisable] and `/refer admin save`. Returns how many there were. */
-    suspend fun saveAll(): Int {
-        val sessions = tracker.tracked.toList()
-        sessions.forEach { save(it, final = true) }
-        return sessions.size
+    /**
+     * Active milliseconds [referral] has as of now: what the database holds, and what its player has earned since XaliPlaytime
+     * last handed time over (nothing for a player who is not online here). Answered from memory.
+     */
+    fun progress(referral: Referral): Long {
+        val cached = open[referral.referred] ?: return referral.playtimeMillis
+        return cached + plugin.playtime.pendingActive(referral.referred)
     }
+
+    /** [progress] of the referral [uuid] is finishing on this server, or null when there isn't one. */
+    fun progress(uuid: UUID): Long? = open[uuid]?.let { it + plugin.playtime.pendingActive(uuid) }
 
     /**
      * Completes the referral of [referred], if it is open: tells the players, runs the commands of `completion`, and
@@ -194,7 +183,7 @@ class ReferralService(private val plugin: XaliRefer) {
     suspend fun complete(referred: UUID): Boolean {
         val referral = ReferralRepository.get(referred) ?: return false
         if (!ReferralRepository.redeem(referred)) return false
-        tracker.stop(referred)
+        open.remove(referred)
 
         val names = PlayerRepository.getAll(listOf(referred, referral.referrer))
         val player = names[referred]?.name ?: "?"
@@ -232,7 +221,7 @@ class ReferralService(private val plugin: XaliRefer) {
      */
     suspend fun remove(referred: UUID, by: String): Boolean {
         if (!ReferralRepository.remove(referred, by)) return false
-        tracker.stop(referred)
+        open.remove(referred)
         debug("{0} removed the referral of {1}", by, referred)
         refreshBoard()
         return true
@@ -246,8 +235,8 @@ class ReferralService(private val plugin: XaliRefer) {
         if (!ReferralRepository.restore(referred)) return false
         val referral = ReferralRepository.get(referred)
         if (referral != null && !referral.isRedeemed) {
-            if (referral.playtimeMillis >= tracker.requirement) complete(referred)
-            else plugin.server.getPlayer(referred)?.let { tracker.start(it, referral.referrer, referral.playtimeMillis) }
+            if (referral.playtimeMillis >= required) complete(referred)
+            else if (plugin.server.getPlayer(referred) != null) open[referred] = referral.playtimeMillis
         }
         debug("The referral of {0} is restored", referred)
         refreshBoard()
@@ -280,7 +269,6 @@ class ReferralService(private val plugin: XaliRefer) {
 
     companion object {
         private val NAME = Regex("[a-z0-9_]{1,24}")
-        private const val FINAL_SAVE_WAIT_MILLIS = 10L
 
         /**
          * The player named by the first part of [host] when it is a subdomain of [domain], in any case and with or

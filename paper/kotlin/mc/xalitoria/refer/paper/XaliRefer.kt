@@ -7,8 +7,6 @@ import com.xalitoria.util.message.*
 import io.papermc.paper.plugin.lifecycle.event.types.LifecycleEvents
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withTimeoutOrNull
 import mc.xalitoria.refer.paper.command.ReferCommand
 import mc.xalitoria.refer.paper.data.config.MainConfig
 import mc.xalitoria.refer.paper.data.config.MessageConfig
@@ -16,11 +14,11 @@ import mc.xalitoria.refer.paper.data.constants.Permissions
 import mc.xalitoria.refer.paper.data.db.DatabaseManager
 import mc.xalitoria.refer.paper.external.ReferExpansion
 import mc.xalitoria.refer.paper.listener.PlayerListener
-import mc.xalitoria.refer.paper.playtime.ActivityListener
 import mc.xalitoria.refer.paper.proxy.ProxyLink
 import mc.xalitoria.refer.paper.service.ReferralService
 import org.bukkit.permissions.Permission
 import org.bukkit.permissions.PermissionDefault
+import net.xalitoria.playtime.XaliPlaytimeApi
 import org.bukkit.plugin.java.JavaPlugin
 
 class XaliRefer : JavaPlugin() {
@@ -34,6 +32,10 @@ class XaliRefer : JavaPlugin() {
         private set
 
     lateinit var service: ReferralService
+        private set
+
+    /** XaliPlaytime's API: it counts the time a referred player has to play. */
+    lateinit var playtime: XaliPlaytimeApi
         private set
 
     private var link: ProxyLink? = null
@@ -68,10 +70,16 @@ class XaliRefer : JavaPlugin() {
         pm.addPermission(Permission(Permissions.LOG, PermissionDefault.OP))
         pm.addPermission(Permission(Permissions.REVIEW, PermissionDefault.OP))
 
+        // XaliPlaytime is a required dependency, so it has enabled and registered its API already.
+        playtime = server.servicesManager.load(XaliPlaytimeApi::class.java) ?: run {
+            logger.severe("XaliPlaytime is not enabled, and it counts the playtime of referrals; disabling.")
+            pm.disablePlugin(this)
+            return
+        }
+
         service = ReferralService(this)
         service.start()
         pm.registerEvents(PlayerListener(this), this)
-        pm.registerEvents(ActivityListener(service.tracker), this)
 
         if (config.data.proxy.enabled) {
             val secret = ProxyLink.readSecret(this)
@@ -98,14 +106,7 @@ class XaliRefer : JavaPlugin() {
     override fun onDisable() {
         expansion?.unregister()
         link?.stop()
-        if (::service.isInitialized) {
-            // Plugin threads are about to stop, so what the watched players earned is written now, with a bound on the wait.
-            val sessions = service.tracker.stopAll()
-            runBlocking {
-                withTimeoutOrNull(SHUTDOWN_SAVE_MILLIS) { sessions.forEach { service.save(it, final = true) } }
-                    ?: logger.warning("Saving the playtime of ${sessions.size} players took too long; the last minutes were not saved")
-            }
-        }
+        if (::playtime.isInitialized) playtime.removeListeners(this)
         if (::scope.isInitialized) scope.cancel("XaliRefer is disabling")
         DatabaseManager.close()
     }
@@ -120,7 +121,6 @@ class XaliRefer : JavaPlugin() {
         config = newConfig
         messageConfig = newMessages
         applyDebug()
-        service.configure()
         debug("Reloaded")
     }
 
@@ -162,7 +162,6 @@ class XaliRefer : JavaPlugin() {
     private var debugOn = false
 
     companion object {
-        private const val SHUTDOWN_SAVE_MILLIS = 5_000L
         private var debugger: (String, Array<out Any?>) -> Unit = { _, _ -> }
         fun debug(message: String, vararg args: Any?) = debugger(message, args)
     }

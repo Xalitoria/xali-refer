@@ -16,7 +16,7 @@ subprojects {
         "velocity" -> "mc.xalitoria.refer.velocity"
         else -> error("No group for $path")
     }
-    version = "0.3.0"
+    version = "0.4.0"
 }
 
 tasks.named("build") {
@@ -35,6 +35,8 @@ paper {
     foliaSupported = true
     relocateSources = true
     serverDependencies {
+        // It counts the time a referred player has played; its API is used when this plugin enables.
+        register("XaliPlaytime") { load = RelativeLoad.BEFORE; required = true }
         register("PlaceholderAPI") { load = RelativeLoad.BEFORE; required = false }
     }
 }

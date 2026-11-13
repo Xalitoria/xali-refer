@@ -6,7 +6,6 @@ import com.xalitoria.util.kotlin.parseDuration
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlin.time.Duration
-import kotlin.time.Duration.Companion.seconds
 
 @Serializable
 data class MainConfig(
@@ -58,44 +57,13 @@ data class MainConfig(
 
     @Serializable
     data class Playtime(
-        @YamlComment("Time the referred player has to be active for. Units: d, h, m, s, and mixes such as 1h 30m.")
-        val requirement: String = "2h",
         @YamlComment(
-            "Time counts only while the player did something less than this long ago (moved, looked around, chatted, built, clicked",
-            "an inventory...). Longer without anything and they are AFK, and the time stops counting until they act again.",
+            "Time the referred player has to be active for. Units: d, h, m, s, and mixes such as 1h 30m. What counts as active (AFK",
+            "time, machines) is set in XaliPlaytime's configuration, and the time is handed over at its counting.save-interval.",
         )
-        @SerialName("afk-threshold")
-        val afkThreshold: String = "30s",
-        @YamlComment("How often the players who have a referral to finish are checked. Not longer than afk-threshold. Short checks cost little: they read a few numbers.")
-        @SerialName("check-interval")
-        val checkInterval: String = "5s",
-        @YamlComment("How often the time earned is written to the database.")
-        @SerialName("save-interval")
-        val saveInterval: String = "1m",
-        val machines: Machines = Machines(),
+        val requirement: String = "2h",
     ) {
-        /**
-         * AFK machines (a water stream, a minecart loop, a jump bot, an auto-clicker) keep a player "active" without anyone
-         * playing. Time is held back until a window of play has been judged: a window counts only if it shows several
-         * kinds of activity and, when the player stayed in a small area, a deliberate one such as chatting or building.
-         */
-        @Serializable
-        data class Machines(
-            val enabled: Boolean = true,
-            @YamlComment("Length of a window. Time earned in a window that fails is lost, so a longer window is stricter and slower to credit.")
-            val window: String = "2m",
-            @YamlComment("A player who stays within this many blocks (east-west and north-south) for the whole window is judged as standing still.")
-            val radius: Int = 6,
-            @YamlComment("How many kinds of activity a window needs: moving keys, looking around, chat, commands, building, clicking, inventory.")
-            @SerialName("min-variety")
-            val minVariety: Int = 2,
-        )
-
         fun requirement(): Duration = parseDuration("playtime.requirement", requirement)
-        fun afkThreshold(): Duration = parseDuration("playtime.afk-threshold", afkThreshold)
-        fun checkInterval(): Duration = parseDuration("playtime.check-interval", checkInterval)
-        fun saveInterval(): Duration = parseDuration("playtime.save-interval", saveInterval)
-        fun machineWindow(): Duration = parseDuration("playtime.machines.window", machines.window)
     }
 
     @Serializable
@@ -132,25 +100,9 @@ data class MainConfig(
     /** Fails with the key named when a time is unreadable or negative, so a typo is found when the file loads. */
     fun validate() {
         referral.window()
-        val playtime = playtime
-        val requirement = playtime.requirement()
-        val afk = playtime.afkThreshold()
-        val check = playtime.checkInterval()
-        playtime.saveInterval()
-        playtime.machineWindow()
-        require(requirement > Duration.ZERO) { "playtime.requirement must be more than 0s" }
-        require(afk > Duration.ZERO) { "playtime.afk-threshold must be more than 0s" }
-        require(check >= 1.seconds / 4) { "playtime.check-interval must be at least a quarter of a second" }
-        require(check <= afk) { "playtime.check-interval must not be longer than playtime.afk-threshold, or AFK would go unseen" }
-        require(playtime.machines.radius >= 1) { "playtime.machines.radius must be at least 1" }
-        require(playtime.machines.minVariety in 1..MAX_VARIETY) { "playtime.machines.min-variety must be from 1 to $MAX_VARIETY" }
+        require(playtime.requirement() > Duration.ZERO) { "playtime.requirement must be more than 0s" }
         leaderboard.refresh()
         require(leaderboard.perPage >= 1) { "leaderboard.per-page must be at least 1" }
         require(domain.isNotBlank() && !domain.startsWith('.')) { "domain must be a host name such as xalitoria.com" }
-    }
-
-    companion object {
-        /** Kinds of activity there are. */
-        const val MAX_VARIETY = 7
     }
 }

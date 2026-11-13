@@ -3,7 +3,6 @@ package mc.xalitoria.refer.paper.listener
 import com.xalitoria.util.message.fail
 import kotlinx.coroutines.launch
 import mc.xalitoria.refer.paper.XaliRefer
-import mc.xalitoria.refer.paper.XaliRefer.Companion.debug
 import org.bukkit.event.EventHandler
 import org.bukkit.event.Listener
 import org.bukkit.event.player.AsyncPlayerPreLoginEvent
@@ -46,8 +45,7 @@ class PlayerListener(private val plugin: XaliRefer) : Listener {
     @EventHandler
     fun onQuit(event: PlayerQuitEvent) {
         synchronized(hosts) { hosts.remove(event.player.uniqueId) }
-        debug("{0} left; watched: {1}", event.player.name, plugin.service.tracker.session(event.player.uniqueId) != null)
-        plugin.service.leave(event.player)
+        plugin.service.leave(event.player.uniqueId)
     }
 
     companion object {

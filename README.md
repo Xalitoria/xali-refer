@@ -5,8 +5,20 @@ name, such as `audizian.xalitoria.com`. A new player who joins with it is referr
 played long enough the referral is complete: the referrer gets a point, both are told, and the commands you configure run
 (a reward, say).
 
-"Played long enough" means **active** time. A player who stands in a farm or leaves the game open does not earn it, see
-[How time is counted](#how-time-is-counted).
+"Played long enough" means **active** time. A player who stands in a farm or leaves the game open does not earn it. The
+time is counted by [XaliPlaytime](../playtime/README.md), which this plugin needs, see [How time is counted](#how-time-is-counted).
+
+## Contents
+
+- [Installation](#installation): [Requirements](#requirements), [Modules](#modules),
+  [Building and installing](#building-and-installing), [Removal](#removal)
+- [How it works](#how-it-works), [How time is counted](#how-time-is-counted)
+- [Configuration](#configuration): [Files](#files), [config.yml](#configyml), [Database](#database)
+- [Usage](#usage): [Commands](#commands), [The address log and review](#the-address-log-and-review),
+  [Permissions](#permissions), [Placeholders](#placeholders)
+- [Upgrading from the first XaliRefer](#upgrading-from-the-first-xalirefer), [From a version that counted the time itself](#from-a-version-that-counted-the-time-itself)
+- [Development](#development)
+- [See also](#see-also)
 
 ## Installation
 
@@ -14,6 +26,7 @@ played long enough the referral is complete: the referrer gets a point, both are
 
 | Plugin | Needed | Purpose |
 |---|---|---|
+| [XaliPlaytime](../playtime/README.md) | Yes | Counts the active time that a referral needs. It enables first and hands the time over through its API. |
 | Velocity plugin (`xali-refer-<version>-velocity.jar`) | Behind Velocity | Tells the servers which address a player joined with. Without a proxy, set `proxy.enabled: false` and the server reads it itself. |
 | PlaceholderAPI | No | The `%xalirefer_...%` placeholders. |
 
@@ -26,7 +39,7 @@ LuckPerms is not needed any more. The data is kept in a database of its own, see
 
 | Module | Description |
 |---|---|
-| `refer/paper` | The Paper plugin, `xali-refer-<version>-paper.jar`: the referrals, the playtime, commands, storage (Exposed over SQLite or MariaDB/MySQL) and the placeholders. |
+| `refer/paper` | The Paper plugin, `xali-refer-<version>-paper.jar`: the referrals, commands, storage (Exposed over SQLite or MariaDB/MySQL) and the placeholders. |
 | `refer/velocity` | The Velocity plugin, `xali-refer-<version>-velocity.jar`. Sends the address a player used to the server they land on. |
 | `refer/common` | What both share: the channel name and the signed message. No platform API; targets Java 17. |
 
@@ -45,6 +58,11 @@ are in `refer/build.gradle.kts`.
 > in Paper's `config/paper-global.yml`). The proxy signs what it tells the server with that secret, so a client cannot
 > claim a referral by sending the message itself.
 
+### Removal
+
+Delete the jars. `plugins/XaliRefer/` and the tables `<prefix>player`, `<prefix>referral`, `<prefix>bonus` and
+`<prefix>ip` stay. The addresses in `ip` are personal data: drop that table when the plugin is gone for good.
+
 ## How it works
 
 1. The new player connects with `audizian.xalitoria.com`. Velocity knows the address they typed (a server behind it sees only
@@ -52,40 +70,24 @@ are in `refer/build.gradle.kts`.
 2. The server finds the player the first part of the address names (case does not matter) among the players it has seen
    (or, for one who last played before the plugin was installed, that the server remembers), and records the referral. A player is referred **once, ever**, by whoever came first. It is refused when the referrer
    is the player themselves (they are told so, once per visit to the network), is unknown, or when the player first joined longer ago than `referral.window`.
-   Alts are allowed: accounts that share an address are logged for a person to review (see [the address log](#the-address-log)).
-3. While the referred player plays, their active time is counted and written to the database.
+   Alts are allowed: accounts that share an address are logged for a person to review (see [the address log](#the-address-log-and-review)).
+3. While the referred player plays, XaliPlaytime counts their active time and hands it over; it is added to the referral in the database.
 4. At `playtime.requirement` the referral is complete, exactly once even if several servers share the database.
 
 The referrer is told when it happens, or the next time they join if they were away.
 
 ## How time is counted
 
-Only players who still have a referral to finish are watched, and only while they are online. Everyone else costs nothing.
+XaliPlaytime counts it, for every player, and tells this plugin how much a player earned each time it saves, which is every
+`counting.save-interval` (a minute by default) and when the player leaves. This plugin adds that to the player's referral, if
+they have one that is open, and completes it when the total reaches `playtime.requirement`. What counts as active time (the
+AFK threshold, the judging of AFK machines) is XaliPlaytime's to decide: see [How time is counted](../playtime/README.md#how-time-is-counted)
+there and its `counting` settings.
 
-**AFK.** Any sign of play keeps a player active for `playtime.afk-threshold` (30 seconds by default). Past that with no
-sign they are AFK and the time stops counting, until they do something. The signs are moving keys, turning the view, chat,
-commands, building, using or hitting something, and clicking in an inventory or dropping or changing the held item.
-Movement itself is not read from move events (they fire for every step of every player). It comes from the player's key
-presses and from a look at their position and view every `playtime.check-interval`, which reads a few numbers. A listener
-for an event does one lookup and returns for anyone who is not watched.
-
-**AFK machines.** Something that moves the player or presses for them (a water stream, a minecart loop, a jump bot, an
-auto-clicker, a bot pacing in a pen) shows as activity if only the position or one repeated action is looked at. So
-`playtime.machines` judges time in windows (2 minutes by default) and throws away what a failing window earned. A window
-passes if
-
-- it shows at least `min-variety` **different kinds** of activity (keys, looking, chat, commands, building, clicking, inventory), and
-- if the player stayed within `radius` blocks the whole window, one of them was a **deliberate** one: chat, a command,
-  building, using something or an inventory click.
-
-A water stream or a vehicle loop sends no key presses and does not turn the view, so it earns nothing. A bot that repeats
-one key or one click has one kind. A bot that presses keys and turns in a pen has no deliberate activity. A player who
-builds, fights, talks or walks about passes without noticing. This is best effort: a machine that varies what it does and walks
-over a wide area looks like a player. Raise `min-variety` or `radius`, or lengthen the window, to be stricter; and keep what `completion.commands` gives out
-small enough that a machine is not worth building.
-
-Time earned in a window is credited when the window ends, so a referral completes up to a window after the last needed second.
-Leaving judges the part of a window that is left. With `machines.enabled: false` time counts as it passes.
+So a referral completes up to one `save-interval` after the last needed second. What a player is shown (`/refer`,
+`/refer list`, the placeholders) is better than that: it adds the time that has been earned since the last save, counted from the
+saved timestamps at the moment of asking, so it moves while they play and does not wait for a save. That is the most the
+player will have: time that XaliPlaytime later finds to come from a machine is taken off again.
 
 ## Configuration
 
@@ -109,18 +111,11 @@ names the setting.
 | `domain` | `xalitoria.com` | Addresses are `<player>.<domain>`. |
 | `referral.window` | `1d` | How long after first joining a player can still be referred. `0s` for no limit. |
 | `referral.reserved` | `www`, `play`, `mc` | Names that are addresses of the server, not players: `play.xalitoria.com` is no referral and says nothing. Add the ones you use. |
-| `playtime.requirement` | `2h` | Active time a referred player needs. |
-| `playtime.afk-threshold` | `30s` | Time without a sign of play after which a player is AFK. |
-| `playtime.check-interval` | `5s` | How often watched players are looked at. Not longer than the AFK threshold. |
-| `playtime.save-interval` | `1m` | How often the time earned is written to the database. |
-| `playtime.machines.enabled` | `true` | Judge windows for AFK machines. |
-| `playtime.machines.window` | `2m` | Length of a window. |
-| `playtime.machines.radius` | `6` | Blocks a player may range over and still count as standing still. |
-| `playtime.machines.min-variety` | `2` | Kinds of activity a window needs (1 to 7). |
+| `playtime.requirement` | `2h` | Active time a referred player needs. What counts as active is set in [XaliPlaytime](../playtime/README.md#configuration). |
 | `completion.commands` | empty | Console commands run when a referral completes. `{player}`, `{player_uuid}`, `{referrer}` and `{referrer_uuid}`. |
 | `leaderboard.refresh` | `5m` | How often `/refer top` and the placeholders are brought up to date. |
 | `leaderboard.per-page` | `10` | Lines per page of `/refer top` and `/refer list`. |
-| `log.enabled` | `true` | Keep the address each player joins from, for [`/refer admin log`](#the-address-log). |
+| `log.enabled` | `true` | Keep the address each player joins from, for [`/refer admin log`](#the-address-log-and-review). |
 | `proxy.enabled` | `true` | The address comes from the Velocity plugin. `false` reads it from the connection (no proxy). |
 | `database` | | See [Database](#database). |
 
@@ -152,7 +147,7 @@ a referrer by name), `referral` (one row per referred player, with the active ti
 
 ### Commands
 
-`/xalirefer`, also `/refer`, `/referral`, `/xrefer`, `/xref`, `/xreferral` and `/xalireferral`.
+`/xalirefer`, also `/refer`, `/xrefer`, `/referral`, `/xreferral`, `/ref`, `/xref` and `/xalireferral`.
 
 | Command | Effect |
 |---|---|
@@ -164,8 +159,11 @@ a referrer by name), `referral` (one row per referred player, with the active ti
 | `/refer admin redeem <player>` | Complete a player's referral now. |
 | `/refer admin list <player> [page]` | A player's referrals. |
 | `/refer admin raffle` | Draw a player, with a ticket for every referral they have. |
-| `/refer admin save` | Write the time of players online to the database now. |
 | `/refer admin reload`, `debug` | Reload the files. Toggle debug logging. |
+
+A bonus can go below zero (`take` more than a player has, to correct a mistake): `give` and `take` answer with the bonus the
+player has now, `-1` included, and `/refer info` shows it as well. The total that ranks them and is shown in `count` never goes
+below 0.
 
 ### The address log and review
 
@@ -210,7 +208,7 @@ players online.
 | `address` | `<name>.<domain>`. |
 | `count`, `count_referrals`, `count_bonus` | Total, completed referrals in it, and bonus in it. |
 | `position` | Place on the leaderboard; empty when not on it. |
-| `playtime`, `playtime_formatted` | Active seconds counted for the player's own referral, and in words. |
+| `playtime`, `playtime_formatted` | Active seconds counted for the player's own referral, and in words, up to now. |
 | `required`, `required_formatted` | Active seconds a referral needs. |
 | `progress` | Percent of the requirement done; `100` when there is nothing to finish. |
 | `top_<n>_name`, `top_<n>_count`, `top_<n>_position` | Place `n` of the leaderboard, from 1. |
@@ -221,7 +219,28 @@ The first version (Spigot and Velocity, LuckPerms) stored counts in LuckPerms me
 over: this version has its own tables, and no longer needs LuckPerms, Plan or the CMI-style AFK code. The old `settings.yml`
 and `messages.yml` are not read; `config.yml` and `language/en-us.yml` replace them.
 
+### From a version that counted the time itself
+
+Earlier versions counted the time in this plugin. It is XaliPlaytime's now, so install that too: the plugin does not enable without
+it. `playtime.afk-threshold`, `check-interval`, `save-interval` and `machines.*` are gone from `config.yml` (they are
+ignored, and not written again): set the same in XaliPlaytime's `counting` section. The time a referral has already earned is kept.
+`/refer admin save` is gone with them; `/xaliplaytime admin save` writes the time of the players online, and passes it on.
+
 ## Development
+
+### Source layout
+
+| Where | Holds |
+|---|---|
+| `refer/common` (`com.xalitoria.refer.protocol`) | `Protocol.kt`: the channel name and the signed message the proxy sends. No platform API; targets Java 17. |
+| `refer/velocity` | `XaliRefer.kt`: reads the host a player typed and sends it, signed, to the server they land on. |
+| `refer/paper` `XaliRefer.kt` | The composition root: wires everything in `onEnable`. |
+| `command`, `listener`, `external` | `ReferCommand` (Brigadier), `PlayerListener`, and `ReferExpansion` (PlaceholderAPI, touched only when it is installed). |
+| `service/ReferralService.kt` | The referral rules: refer once, complete once, remove and restore. It takes the time XaliPlaytime counts (`credit`) and shows progress with the time not yet handed over (`progress`). |
+| `proxy/ProxyLink.kt` | The server end of the proxy channel: verifies the signature and hands the address on. |
+| `data/config`, `data/db`, `data/model` | `MainConfig` and `MessageConfig`, the Exposed tables and repositories, and the model classes. |
+
+### Testing
 
 ```console
 user $ ./gradlew :refer:paper:test :refer:common:test
@@ -229,18 +248,42 @@ user $ ./gradlew :refer:paper:test :refer:common:test
 
 | Test | Shows |
 |---|---|
-| `PlaytimeRules` | The AFK threshold and the machine window with a hand-driven clock: a player who plays, one who stops, a water stream, a one-key bot, an auto-clicker, a bot in a pen. |
 | `ReferralStore` | The referral rules against SQLite: once per player, time added in the database, completed once, the leaderboard, removing and restoring. |
 | `AddressLog` | The address log against SQLite: one row per player and address, alts across shared addresses, IPv6 spelling. |
 | `ReferralAddress` | Reading a name out of an address, and the raffle. |
 | `ConfigFile` | The defaults, wrong times and the written file. |
 | `ProtocolSigning` (common) | A forged, unsigned or altered message is refused. |
 
-The time rules are in `paper/kotlin/.../playtime/Session.kt` and know nothing of the server. `PlaytimeTracker` watches players on
-their own scheduler (a region thread on Folia, where the position may be read) and `ActivityListener` feeds it.
+The time rules are not here any more: they are in XaliPlaytime, where `PlaytimeRules` tests them with a hand-driven clock.
+
+**Adding a setting**
+
+1. Add the field, with a default, to `MainConfig` (or the message to `MessageConfig`). Times are read with `parseDuration`
+   so a wrong value names the setting.
+2. Use it where it matters, and add a case to `ConfigFile` for the default and for a wrong value.
+3. Add a row to [config.yml](#configyml).
+
+**Adding a table or column**
+
+1. Add it to the table object in `data/db/tables`; Exposed's `MigrationUtils` creates what is missing at start.
+2. Keep the table name `<prefix><name>` through `DatabaseManager.tableName`, and read and write it only from a repository.
+3. Test it against SQLite in `ReferralStore` or `AddressLog`.
+
+**Trying it on a server**
+
+Run `./gradlew :refer:paper:runServer` (the shared Folia server in `run/folia`, see [Dev servers](../README.md#dev-servers)),
+and `:refer:velocity:runProxy` for the proxy with modern forwarding on; XaliPlaytime has to be installed next to it. Checked live
+with bots on Folia: a referred bot that plays sees its progress move and completes the referral.
 
 ## See also
 
 - [util](../util/README.md) — `DatabaseConfig`, messages and YAML files
 - [Gradle plugin](../xali-gradle/README.md) — descriptors and loaders
 - [Root README](../README.md) — the workspace
+- [XaliPlaytime](../playtime/README.md) — counts the time a referral needs
+- [XaliRedeem](../redeem/README.md) — hand out a voucher when a referral completes
+
+## External resources
+
+- [Velocity modern forwarding](https://docs.papermc.io/velocity/player-information-forwarding) — the secret the proxy signs with
+- [PlaceholderAPI](https://wiki.placeholderapi.com/) — the placeholders

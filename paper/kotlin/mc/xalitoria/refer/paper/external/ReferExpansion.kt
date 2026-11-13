@@ -5,7 +5,7 @@ import me.clip.placeholderapi.expansion.PlaceholderExpansion
 import org.bukkit.OfflinePlayer
 
 /**
- * `%xalirefer_...%`. Everything is answered from memory (the leaderboard as of its last refresh, and the time the server
+ * `%xalirefer_...%`. Everything is answered from memory (the leaderboard as of its last refresh, and the time XaliPlaytime
  * has counted for a player who is online), never from the database, since placeholders are asked for on a region thread.
  *
  * - `address`: the address to share, `<name>.<domain>`.
@@ -41,15 +41,15 @@ class ReferExpansion(private val plugin: XaliRefer) : PlaceholderExpansion() {
             "playtime" -> seconds(uuid).toString()
             "playtime_formatted" -> service.words(seconds(uuid))
             "progress" -> {
-                val session = service.tracker.session(uuid) ?: return "100"
-                (session.total() * 100 / service.tracker.requirement.coerceAtLeast(1)).coerceIn(0, 100).toString()
+                val millis = service.progress(uuid) ?: return "100"
+                (millis * 100 / service.required.coerceAtLeast(1)).coerceIn(0, 100).toString()
             }
             else -> null
         }
     }
 
     /** Active seconds counted for [uuid]; 0 for a player who has nothing to finish, or isn't on this server. */
-    private fun seconds(uuid: java.util.UUID): Long = (plugin.service.tracker.session(uuid)?.total() ?: 0) / 1000
+    private fun seconds(uuid: java.util.UUID): Long = (plugin.service.progress(uuid) ?: 0) / 1000
 
     private fun top(rest: String): String? {
         val place = rest.substringBefore('_').toIntOrNull() ?: return null

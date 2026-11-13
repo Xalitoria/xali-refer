@@ -1,7 +1,7 @@
 package mc.xalitoria.refer.paper.external
 
-import me.clip.placeholderapi.expansion.PlaceholderExpansion
 import mc.xalitoria.refer.paper.XaliRefer
+import me.clip.placeholderapi.expansion.PlaceholderExpansion
 import org.bukkit.OfflinePlayer
 
 /**

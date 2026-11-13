@@ -1,5 +1,6 @@
 package mc.xalitoria.refer.paper.service
 
+import com.xalitoria.util.bukkit.runConsoleCommand
 import com.xalitoria.util.message.fail
 import com.xalitoria.util.message.send
 import kotlinx.coroutines.delay
@@ -215,10 +216,8 @@ class ReferralService(private val plugin: XaliRefer) {
                 .replace("{referrer}", referrer)
                 .replace("{referrer_uuid}", referral.referrer.toString())
                 .removePrefix("/")
-            plugin.server.globalRegionScheduler.run(plugin) {
-                debug("Running '{0}'", command)
-                plugin.server.dispatchCommand(plugin.server.consoleSender, command)
-            }
+            debug("Running '{0}'", command)
+            plugin.runConsoleCommand(command)
         }
         refreshBoard()
         return true

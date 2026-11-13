@@ -12,13 +12,12 @@ import org.jetbrains.exposed.v1.jdbc.deleteWhere
 import java.net.InetAddress
 import java.nio.file.Files
 import java.util.UUID
-import kotlin.uuid.toKotlinUuid
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.uuid.toKotlinUuid
 
 /** The address log against a real SQLite file: what is recorded, and how alts are found. */
 class AddressLog {

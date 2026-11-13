@@ -2,6 +2,7 @@ package mc.xalitoria.refer.paper.data.config
 
 import com.charleskorn.kaml.YamlComment
 import com.xalitoria.util.config.DatabaseConfig
+import com.xalitoria.util.kotlin.parseDuration
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlin.time.Duration
@@ -52,7 +53,7 @@ data class MainConfig(
         )
         val reserved: List<String> = ["www", "play", "mc"],
     ) {
-        fun window(): Duration = duration("referral.window", window)
+        fun window(): Duration = parseDuration("referral.window", window)
     }
 
     @Serializable
@@ -90,11 +91,11 @@ data class MainConfig(
             val minVariety: Int = 2,
         )
 
-        fun requirement(): Duration = duration("playtime.requirement", requirement)
-        fun afkThreshold(): Duration = duration("playtime.afk-threshold", afkThreshold)
-        fun checkInterval(): Duration = duration("playtime.check-interval", checkInterval)
-        fun saveInterval(): Duration = duration("playtime.save-interval", saveInterval)
-        fun machineWindow(): Duration = duration("playtime.machines.window", machines.window)
+        fun requirement(): Duration = parseDuration("playtime.requirement", requirement)
+        fun afkThreshold(): Duration = parseDuration("playtime.afk-threshold", afkThreshold)
+        fun checkInterval(): Duration = parseDuration("playtime.check-interval", checkInterval)
+        fun saveInterval(): Duration = parseDuration("playtime.save-interval", saveInterval)
+        fun machineWindow(): Duration = parseDuration("playtime.machines.window", machines.window)
     }
 
     @Serializable
@@ -115,7 +116,7 @@ data class MainConfig(
         @SerialName("per-page")
         val perPage: Int = 10,
     ) {
-        fun refresh(): Duration = duration("leaderboard.refresh", refresh)
+        fun refresh(): Duration = parseDuration("leaderboard.refresh", refresh)
     }
 
     @Serializable
@@ -151,15 +152,5 @@ data class MainConfig(
     companion object {
         /** Kinds of activity there are. */
         const val MAX_VARIETY = 7
-
-        private fun duration(key: String, text: String): Duration {
-            val parsed = try {
-                Duration.parse(text.trim())
-            } catch (e: IllegalArgumentException) {
-                throw IllegalArgumentException("$key: '$text' is not a time. Write it like 30s, 5m, 2h or 1h 30m", e)
-            }
-            require(!parsed.isNegative() && parsed.isFinite()) { "$key: '$text' must not be negative" }
-            return parsed
-        }
     }
 }

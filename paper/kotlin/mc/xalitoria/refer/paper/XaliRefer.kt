@@ -1,12 +1,11 @@
 package mc.xalitoria.refer.paper
 
+import com.xalitoria.util.bukkit.coroutineScope
+import com.xalitoria.util.bukkit.register
 import com.xalitoria.util.config.YamlFile
 import com.xalitoria.util.message.*
 import io.papermc.paper.plugin.lifecycle.event.types.LifecycleEvents
-import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
@@ -41,11 +40,7 @@ class XaliRefer : JavaPlugin() {
     private var expansion: ReferExpansion? = null
 
     override fun onEnable() {
-        scope = CoroutineScope(
-            SupervisorJob() + Dispatchers.Default + CoroutineExceptionHandler { _, throwable ->
-                logger.fail("Unhandled coroutine failure", throwable)
-            }
-        )
+        scope = coroutineScope()
 
         try {
             config = loadConfig()
@@ -95,9 +90,7 @@ class XaliRefer : JavaPlugin() {
 
         val command = ReferCommand(this)
         lifecycleManager.registerEventHandler(LifecycleEvents.COMMANDS) { event ->
-            val registered = event.registrar().register(command.builder().build(), command.description, command.aliases)
-            val lost = (listOf(command.label) + command.aliases).filter { it !in registered }
-            if (lost.isNotEmpty()) logger.warning("/${lost.joinToString(", /")} is used by another command; use /${command.label} or /${pluginMeta.name.lowercase()}:${command.label}.")
+            event.registrar().register(this, command.builder().build(), command.description, command.aliases)
         }
         debug("Enabled")
     }

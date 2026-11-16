@@ -203,6 +203,11 @@ own address is told "You can't use your own referral." once when they join the n
 With PlaceholderAPI, `%xalirefer_...%`. They answer from memory: the leaderboard as of its last refresh and the time counted for
 players online.
 
+They also work for a player who is not online. `address`, `count`, `position` and the `top` ones come from the leaderboard, the
+same as for an online player. For `playtime`, `playtime_formatted` and `progress` the first request reads the player's referral
+in the background and answers with nothing until it is there; it is then answered from memory, read again when it is 30 seconds
+old while it keeps being asked for, and dropped when nobody has asked for ten minutes.
+
 | Placeholder | Value |
 |---|---|
 | `address` | `<name>.<domain>`. |
@@ -248,6 +253,7 @@ user $ ./gradlew :refer:paper:test :refer:common:test
 
 | Test | Shows |
 |---|---|
+| `OfflineReads` | What the placeholders keep of a player who is not online: empty until the first read, a player with no row, a read again when it is old or invalid, a read that fails, and a player who is forgotten. |
 | `ReferralStore` | The referral rules against SQLite: once per player, time added in the database, completed once, the leaderboard, removing and restoring. |
 | `AddressLog` | The address log against SQLite: one row per player and address, alts across shared addresses, IPv6 spelling. |
 | `ReferralAddress` | Reading a name out of an address, and the raffle. |

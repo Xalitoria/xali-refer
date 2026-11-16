@@ -1,12 +1,15 @@
 package mc.xalitoria.refer.paper.external
 
 import mc.xalitoria.refer.paper.XaliRefer
+import mc.xalitoria.refer.paper.service.ReferralService
 import me.clip.placeholderapi.expansion.PlaceholderExpansion
 import org.bukkit.OfflinePlayer
 
 /**
- * `%xalirefer_...%`. Everything is answered from memory (the leaderboard as of its last refresh, and the time XaliPlaytime
- * has counted for a player who is online), never from the database, since placeholders are asked for on a region thread.
+ * `%xalirefer_...%`. Everything is answered from memory (the leaderboard as of its last refresh, the time XaliPlaytime
+ * has counted for a player who is online, and for one who is not the referral the database held of them when it was last read in
+ * the background), never from the database, since placeholders are asked for on a region thread. `playtime`, `playtime_formatted`
+ * and `progress` of a player who is not online are empty until that first read is done.
  *
  * - `address`: the address to share, `<name>.<domain>`.
  * - `count`, `count_referrals`, `count_bonus`: the player's total, the completed referrals in it and the bonus in it.
@@ -38,18 +41,23 @@ class ReferExpansion(private val plugin: XaliRefer) : PlaceholderExpansion() {
             "count_referrals" -> (standing?.referrals ?: 0).toString()
             "count_bonus" -> (standing?.bonus ?: 0).toString()
             "position" -> service.positionOf(uuid)?.toString().orEmpty()
-            "playtime" -> seconds(uuid).toString()
-            "playtime_formatted" -> service.words(seconds(uuid))
-            "progress" -> {
-                val millis = service.progress(uuid) ?: return "100"
-                (millis * 100 / service.required.coerceAtLeast(1)).coerceIn(0, 100).toString()
+            "playtime" -> seconds(uuid, player.isOnline)?.toString().orEmpty()
+            "playtime_formatted" -> seconds(uuid, player.isOnline)?.let(service::words).orEmpty()
+            "progress" -> when (val progress = service.progressOf(uuid, player.isOnline)) {
+                ReferralService.Progress.Unknown -> ""
+                ReferralService.Progress.None -> "100"
+                is ReferralService.Progress.Open -> (progress.millis * 100 / service.required.coerceAtLeast(1)).coerceIn(0, 100).toString()
             }
             else -> null
         }
     }
 
-    /** Active seconds counted for [uuid]; 0 for a player who has nothing to finish, or isn't on this server. */
-    private fun seconds(uuid: java.util.UUID): Long = (plugin.service.progress(uuid) ?: 0) / 1000
+    /** Active seconds counted for [uuid]; 0 for a player who has nothing to finish; null while a player who is not online is being read. */
+    private fun seconds(uuid: java.util.UUID, online: Boolean): Long? = when (val progress = plugin.service.progressOf(uuid, online)) {
+        ReferralService.Progress.Unknown -> null
+        ReferralService.Progress.None -> 0
+        is ReferralService.Progress.Open -> progress.millis / 1000
+    }
 
     private fun top(rest: String): String? {
         val place = rest.substringBefore('_').toIntOrNull() ?: return null

@@ -35,6 +35,11 @@ class ReferralService(private val plugin: XaliRefer) {
      */
     private val open = ConcurrentHashMap<UUID, Long>()
 
+    /** The referral of a player who is not online here, as the database holds it, for the placeholders; see [OfflineCache]. */
+    private val offline = OfflineCache(plugin.scope, { OFFLINE_MAX_AGE_MILLIS }, { player, e -> plugin.logger.warning("Could not read the referral of $player: ${e.message}") }) {
+        ReferralRepository.get(it)
+    }
+
     private val config get() = plugin.config.data
     private val msg get() = plugin.messageConfig.data
 
@@ -47,6 +52,7 @@ class ReferralService(private val plugin: XaliRefer) {
         plugin.scope.launch {
             while (isActive) {
                 refreshBoard()
+                offline.sweep()
                 delay(config.leaderboard.refresh())
             }
         }
@@ -116,6 +122,7 @@ class ReferralService(private val plugin: XaliRefer) {
         when (val claim = ReferralRepository.claim(uuid, player.name, referrer.uuid)) {
             Claim.Created -> {
                 open[uuid] = 0
+                offline.invalidate(uuid)
                 player send msg.referral.joined(referrer.name, words(config.playtime.requirement().inWholeSeconds))
             }
             // The same address again is what every later join with it is; only another referrer is worth saying.
@@ -139,6 +146,7 @@ class ReferralService(private val plugin: XaliRefer) {
     /** The player leaves; what they earned since the last credit still arrives, and is counted. */
     fun leave(uuid: UUID) {
         open.remove(uuid)
+        offline.invalidate(uuid)
     }
 
     // --- Playing ---------------------------------------------------------------------------------------------
@@ -149,6 +157,7 @@ class ReferralService(private val plugin: XaliRefer) {
      * time cannot count it twice. Players without a referral cost one lookup.
      */
     suspend fun credit(player: UUID, millis: Long) {
+        offline.invalidate(player)
         val total = try {
             ReferralRepository.addPlaytime(player, millis)
         } catch (e: Exception) {
@@ -176,6 +185,30 @@ class ReferralService(private val plugin: XaliRefer) {
     /** [progress] of the referral [uuid] is finishing on this server, or null when there isn't one. */
     fun progress(uuid: UUID): Long? = open[uuid]?.let { it + plugin.playtime.pendingActive(uuid) }
 
+    /** How far the referral of a player is, for a placeholder. */
+    sealed interface Progress {
+        /** Not read yet: a player who is not online here is read in the background. */
+        data object Unknown : Progress
+
+        /** There is nothing to finish: no referral, or it is complete or removed. */
+        data object None : Progress
+
+        /** The active milliseconds counted towards a referral that is open. */
+        data class Open(val millis: Long) : Progress
+    }
+
+    /**
+     * [progress] for a player who may not be online here ([online] says whether they are): from memory for one who is, and for one who
+     * is not, what the database held of their referral when it was last read in the background.
+     */
+    fun progressOf(uuid: UUID, online: Boolean): Progress {
+        progress(uuid)?.let { return Progress.Open(it) }
+        if (online) return Progress.None
+        val read = offline.get(uuid) ?: return Progress.Unknown
+        val referral = read.value
+        return if (referral == null || referral.isRedeemed || referral.isRemoved) Progress.None else Progress.Open(referral.playtimeMillis)
+    }
+
     /**
      * Completes the referral of [referred], if it is open: tells the players, runs the commands of `completion`, and
      * brings the leaderboard up to date. False when it was complete already, by this server or another.
@@ -184,6 +217,7 @@ class ReferralService(private val plugin: XaliRefer) {
         val referral = ReferralRepository.get(referred) ?: return false
         if (!ReferralRepository.redeem(referred)) return false
         open.remove(referred)
+        offline.invalidate(referred)
 
         val names = PlayerRepository.getAll(listOf(referred, referral.referrer))
         val player = names[referred]?.name ?: "?"
@@ -222,6 +256,7 @@ class ReferralService(private val plugin: XaliRefer) {
     suspend fun remove(referred: UUID, by: String): Boolean {
         if (!ReferralRepository.remove(referred, by)) return false
         open.remove(referred)
+        offline.invalidate(referred)
         debug("{0} removed the referral of {1}", by, referred)
         refreshBoard()
         return true
@@ -233,6 +268,7 @@ class ReferralService(private val plugin: XaliRefer) {
      */
     suspend fun restore(referred: UUID): Boolean {
         if (!ReferralRepository.restore(referred)) return false
+        offline.invalidate(referred)
         val referral = ReferralRepository.get(referred)
         if (referral != null && !referral.isRedeemed) {
             if (referral.playtimeMillis >= required) complete(referred)
@@ -268,6 +304,7 @@ class ReferralService(private val plugin: XaliRefer) {
     fun profileOf(player: Player) = Profile(player.uniqueId, player.name)
 
     companion object {
+        private const val OFFLINE_MAX_AGE_MILLIS = 30_000L
         private val NAME = Regex("[a-z0-9_]{1,24}")
 
         /**

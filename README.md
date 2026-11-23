@@ -68,8 +68,8 @@ Delete the jars. `plugins/XaliRefer/` and the tables `<prefix>player`, `<prefix>
 1. The new player connects with `audizian.xalitoria.com`. Velocity knows the address they typed (a server behind it sees only
    the proxy's), and sends it, signed, to the server they land on. Without a proxy the server takes it from the connection.
 2. The server finds the player the first part of the address names (case does not matter) among the players it has seen
-   (or, for one who last played before the plugin was installed, that the server remembers), and records the referral. A player is referred **once, ever**, by whoever came first. It is refused when the referrer
-   is the player themselves (they are told so, once per visit to the network), is unknown, or when the player first joined longer ago than `referral.window`.
+   (or, for one who last played before the plugin was installed, that the server remembers), and records the referral. A player can only **complete one referral**. With `referral.lock-in: true` (the default), they are locked in to the first valid referrer they join with and told they can't switch; with `referral.lock-in: false`, joining with another valid referrer's address before completion switches to that referrer and overwrites their existing referral playtime with `0`. It is refused when the referrer
+   is the player themselves (they are told so, once per visit to the network, and can never earn time on their own referral), is unknown (has never logged in before), or when a new claim arrives after `referral.window`.
    Alts are allowed: accounts that share an address are logged for a person to review (see [the address log](#the-address-log-and-review)).
 3. While the referred player plays, XaliPlaytime counts their active time and hands it over; it is added to the referral in the database.
 4. At `playtime.requirement` the referral is complete, exactly once even if several servers share the database.
@@ -110,6 +110,7 @@ names the setting.
 | `language` | `en-us` | The file in `language/` that messages are read from. |
 | `domain` | `xalitoria.com` | Addresses are `<player>.<domain>`. |
 | `referral.window` | `1d` | How long after first joining a player can still be referred. `0s` for no limit. |
+| `referral.lock-in` | `true` | Lock a player in to the first valid referrer they join with (alerts them they can't switch). When `false`, joining with another valid referral address before completion switches referrers and resets referral playtime to `0`. |
 | `referral.reserved` | `www`, `play`, `mc` | Names that are addresses of the server, not players: `play.xalitoria.com` is no referral and says nothing. Add the ones you use. |
 | `playtime.requirement` | `2h` | Active time a referred player needs. What counts as active is set in [XaliPlaytime](../playtime/README.md#configuration). |
 | `completion.commands` | empty | Console commands run when a referral completes. `{player}`, `{player_uuid}`, `{referrer}` and `{referrer_uuid}`. |
@@ -204,18 +205,20 @@ With PlaceholderAPI, `%xalirefer_...%`. They answer from memory: the leaderboard
 players online.
 
 They also work for a player who is not online. `address`, `count`, `position` and the `top` ones come from the leaderboard, the
-same as for an online player. For `playtime`, `playtime_formatted` and `progress` the first request reads the player's referral
+same as for an online player. For `playtime`, `playtime_formatted`, `progress`, `referrer`, `referrer_address` and `referrer_ip` the first request reads the player's referral
 in the background and answers with nothing until it is there; it is then answered from memory, read again when it is 30 seconds
 old while it keeps being asked for, and dropped when nobody has asked for ten minutes.
 
 | Placeholder | Value |
 |---|---|
 | `address` | `<name>.<domain>`. |
+| `referrer` | Name of the player who referred this player; empty when there is none. |
+| `referrer_address`, `referrer_ip` | The referrer's address, `<referrer>.<domain>`; empty when there is none. |
 | `count`, `count_referrals`, `count_bonus` | Total, completed referrals in it, and bonus in it. |
 | `position` | Place on the leaderboard; empty when not on it. |
 | `playtime`, `playtime_formatted` | Active seconds counted for the player's own referral, and in words, up to now. |
 | `required`, `required_formatted` | Active seconds a referral needs. |
-| `progress` | Percent of the requirement done; `100` when there is nothing to finish. |
+| `progress` | Percent of the requirement done; `0` when not referred or removed, `100` when complete. |
 | `top_<n>_name`, `top_<n>_count`, `top_<n>_position` | Place `n` of the leaderboard, from 1. |
 
 ## Upgrading from the first XaliRefer
@@ -254,9 +257,9 @@ user $ ./gradlew :refer:paper:test :refer:common:test
 | Test | Shows |
 |---|---|
 | `OfflineReads` | What the placeholders keep of a player who is not online: empty until the first read, a player with no row, a read again when it is old or invalid, a read that fails, and a player who is forgotten. |
-| `ReferralStore` | The referral rules against SQLite: once per player, time added in the database, completed once, the leaderboard, removing and restoring. |
+| `ReferralStore` | The referral rules against SQLite: lock-in and switching (overwriting playtime), self-referral prevention, time added in the database, completed once, the leaderboard, removing and restoring. |
 | `AddressLog` | The address log against SQLite: one row per player and address, alts across shared addresses, IPv6 spelling. |
-| `ReferralAddress` | Reading a name out of an address, and the raffle. |
+| `ReferralAddress` | Reading a name out of an address, placeholder progress and referrer formatting, and the raffle. |
 | `ConfigFile` | The defaults, wrong times and the written file. |
 | `ProtocolSigning` (common) | A forged, unsigned or altered message is refused. |
 

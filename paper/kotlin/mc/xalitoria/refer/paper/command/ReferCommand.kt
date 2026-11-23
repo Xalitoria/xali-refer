@@ -199,12 +199,15 @@ class ReferCommand(private val plugin: XaliRefer) {
         // How far the player's own referral is, which is for them to see.
         if (sender is Player && sender.uniqueId == profile.uuid) {
             val referral = ReferralRepository.get(profile.uuid)
-            if (referral == null) sender send msg.info.noReferral
+            if (referral == null || referral.isSelf) sender send msg.info.noReferral
             else if (referral.isRemoved) sender send msg.info.referralRemoved
-            else if (!referral.isRedeemed) {
-                val millis = service.progress(referral)
+            else {
                 val referrer = PlayerRepository.get(referral.referrer)?.name ?: "?"
-                sender send msg.info.progress(referrer, service.words(millis / 1000), service.words(plugin.config.data.playtime.requirement().inWholeSeconds))
+                if (referral.isRedeemed) sender send msg.info.referralDone(referrer)
+                else {
+                    val millis = service.progress(referral)
+                    sender send msg.info.progress(referrer, service.words(millis / 1000), service.words(plugin.config.data.playtime.requirement().inWholeSeconds))
+                }
             }
         }
     }
@@ -259,7 +262,7 @@ class ReferCommand(private val plugin: XaliRefer) {
         val profile = find(sender, name) ?: return@async
         val referral = ReferralRepository.get(profile.uuid)
         when {
-            referral == null -> sender fail msg.admin.notReferred(profile.name)
+            referral == null || referral.isSelf -> sender fail msg.admin.notReferred(profile.name)
             referral.isRemoved -> sender fail msg.admin.referralRemoved(profile.name)
             referral.isRedeemed -> sender fail msg.admin.alreadyRedeemed(profile.name)
             service.complete(profile.uuid) -> sender pass msg.admin.redeemed(profile.name)

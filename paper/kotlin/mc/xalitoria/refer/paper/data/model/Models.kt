@@ -23,7 +23,11 @@ data class Referral(
 ) {
     val isRedeemed: Boolean get() = redeemed != null
     val isRemoved: Boolean get() = removed != null
+    val isSelf: Boolean get() = referred == referrer
 }
+
+/** A player's own referral paired with their referrer's latest name. */
+data class ReferralInfo(val referral: Referral, val referrerName: String)
 
 /** A referral with the names of both players, for lists. */
 data class ReferralEntry(val referral: Referral, val referredName: String, val referrerName: String)

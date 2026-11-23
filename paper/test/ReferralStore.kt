@@ -6,6 +6,8 @@ import mc.xalitoria.refer.paper.data.db.DatabaseManager
 import mc.xalitoria.refer.paper.data.db.repository.Claim
 import mc.xalitoria.refer.paper.data.db.repository.PlayerRepository
 import mc.xalitoria.refer.paper.data.db.repository.ReferralRepository
+import mc.xalitoria.refer.paper.data.db.tables.ReferralTable
+import org.jetbrains.exposed.v1.jdbc.insert
 import java.nio.file.Files
 import java.util.UUID
 import kotlin.test.BeforeTest
@@ -15,6 +17,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.uuid.toKotlinUuid
 
 /** The referral rules against a real SQLite file. The tables read the prefix once, so one database serves a class. */
 class ReferralStore {
@@ -56,14 +59,66 @@ class ReferralStore {
     }
 
     @Test
-    fun `a player is referred once, by whoever came first`() = run {
-        assertEquals(Claim.Created, ReferralRepository.claim(bob, "Bob", alice))
-        assertEquals(Claim.Already(alice), ReferralRepository.claim(bob, "Bob", carol))
-        assertEquals(Claim.Already(alice), ReferralRepository.claim(bob, "Bob", alice))
-        val referral = assertNotNull(ReferralRepository.get(bob))
-        assertEquals(alice, referral.referrer)
-        assertEquals(0, referral.playtimeMillis)
-        assertFalse(referral.isRedeemed)
+    fun `a player is referred once when locked in, by whoever came first`() = run {
+        assertEquals(Claim.Created, ReferralRepository.claim(bob, "Bob", alice, lockIn = true))
+        assertEquals(Claim.Already(alice), ReferralRepository.claim(bob, "Bob", carol, lockIn = true))
+        assertEquals(Claim.Already(alice), ReferralRepository.claim(bob, "Bob", alice, lockIn = true))
+        val info = assertNotNull(ReferralRepository.info(bob))
+        assertEquals(alice, info.referral.referrer)
+        assertEquals("Alice", info.referrerName)
+        assertEquals(0, info.referral.playtimeMillis)
+        assertFalse(info.referral.isRedeemed)
+    }
+
+    @Test
+    fun `when not locked in, switching referrer overwrites playtime while keeping same referrer and blocking completed or removed`() = run {
+        assertEquals(Claim.Created, ReferralRepository.claim(bob, "Bob", alice, lockIn = false, now = 1000))
+        assertEquals(5000, ReferralRepository.addPlaytime(bob, 5000))
+        // Joining with the same referrer again does not overwrite progress.
+        assertEquals(Claim.Already(alice), ReferralRepository.claim(bob, "Bob", alice, lockIn = false, now = 2000))
+        assertEquals(5000, ReferralRepository.get(bob)?.playtimeMillis)
+
+        // Switching to a different referrer overwrites the playtime to 0.
+        assertEquals(Claim.Switched(alice), ReferralRepository.claim(bob, "Bob", carol, lockIn = false, now = 3000))
+        val switched = assertNotNull(ReferralRepository.info(bob))
+        assertEquals(carol, switched.referral.referrer)
+        assertEquals("Carol", switched.referrerName)
+        assertEquals(0, switched.referral.playtimeMillis)
+        assertEquals(3000, switched.referral.created)
+
+        // Once completed, switching is no longer allowed even when lock-in is off.
+        assertEquals(7000, ReferralRepository.addPlaytime(bob, 7000))
+        assertTrue(ReferralRepository.redeem(bob))
+        assertEquals(Claim.Already(carol, redeemed = true), ReferralRepository.claim(bob, "Bob", dave, lockIn = false))
+        assertEquals(carol, ReferralRepository.get(bob)?.referrer)
+        assertEquals(7000, ReferralRepository.get(bob)?.playtimeMillis)
+
+        // A removed referral cannot be bypassed by switching either.
+        assertEquals(Claim.Created, ReferralRepository.claim(dave, "Dave", alice, lockIn = false))
+        assertTrue(ReferralRepository.remove(dave, "Reviewer"))
+        assertEquals(Claim.Already(alice, removed = true), ReferralRepository.claim(dave, "Dave", carol, lockIn = false))
+        assertEquals(alice, ReferralRepository.get(dave)?.referrer)
+    }
+
+    @Test
+    fun `a player cannot claim, earn playtime on, or complete their own referral`() = run {
+        assertEquals(Claim.Self, ReferralRepository.claim(alice, "Alice", alice, lockIn = true))
+        assertEquals(Claim.Self, ReferralRepository.claim(alice, "Alice", alice, lockIn = false))
+        assertNull(ReferralRepository.get(alice))
+
+        // Even if a self-referral row were somehow present in the database, it can never earn playtime or redeem.
+        DatabaseManager.dbTransaction {
+            ReferralTable.insert {
+                it[referred] = alice.toKotlinUuid()
+                it[referrer] = alice.toKotlinUuid()
+                it[created] = 1000
+            }
+        }
+        assertTrue(ReferralRepository.get(alice)!!.isSelf)
+        assertNull(ReferralRepository.addPlaytime(alice, 60_000))
+        assertEquals(0, ReferralRepository.get(alice)?.playtimeMillis)
+        assertFalse(ReferralRepository.redeem(alice))
+        assertFalse(ReferralRepository.get(alice)!!.isRedeemed)
     }
 
     @Test

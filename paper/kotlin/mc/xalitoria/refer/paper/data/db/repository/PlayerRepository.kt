@@ -8,7 +8,7 @@ import org.jetbrains.exposed.v1.core.SortOrder
 import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.core.inList
 import org.jetbrains.exposed.v1.jdbc.JdbcTransaction
-import org.jetbrains.exposed.v1.jdbc.insert
+import org.jetbrains.exposed.v1.jdbc.insertIgnore
 import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.update
 import java.util.UUID
@@ -22,16 +22,22 @@ object PlayerRepository {
     internal fun JdbcTransaction.upsertPlayer(uuid: UUID, name: String) {
         val id = uuid.toKotlinUuid()
         val now = System.currentTimeMillis()
-        val updated = PlayerTable.update({ PlayerTable.uuid eq id }) {
-            it[PlayerTable.name] = name
-            it[nameLower] = name.lowercase()
-            it[lastSeen] = now
+        val refresh = {
+            PlayerTable.update({ PlayerTable.uuid eq id }) {
+                it[PlayerTable.name] = name
+                it[nameLower] = name.lowercase()
+                it[lastSeen] = now
+            }
         }
-        if (updated == 0) PlayerTable.insert {
-            it[PlayerTable.uuid] = id
-            it[PlayerTable.name] = name
-            it[nameLower] = name.lowercase()
-            it[lastSeen] = now
+        if (refresh() == 0) {
+            val inserted = PlayerTable.insertIgnore {
+                it[PlayerTable.uuid] = id
+                it[PlayerTable.name] = name
+                it[nameLower] = name.lowercase()
+                it[lastSeen] = now
+            }
+            // Another server or coroutine inserted it between the two statements.
+            if (inserted.insertedCount == 0) refresh()
         }
     }
 

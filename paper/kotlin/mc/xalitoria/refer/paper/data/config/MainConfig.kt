@@ -42,10 +42,17 @@ data class MainConfig(
     @Serializable
     data class Referral(
         @YamlComment(
-            "How long after first joining a player can still be referred, such as 1d or 12h. A player can be referred once, ever.",
+            "How long after first joining a player can still be referred, such as 1d or 12h. A player can only complete one referral.",
             "0s has no limit, which lets players who have been here for years claim a referral.",
         )
         val window: String = "1d",
+        @YamlComment(
+            "Whether a player is locked in to the first valid referral address they join with (the referrer must have logged in before).",
+            "When true, they are told they can't switch and later referral addresses are refused. When false, joining with another",
+            "valid referral address before completion switches to that referrer and overwrites the existing referral playtime with 0.",
+        )
+        @SerialName("lock-in")
+        val lockIn: Boolean = true,
         @YamlComment(
             "Names that are addresses of the server, not players: joining with play.<domain> is no referral and says nothing.",
             "A player with one of these names can't be referred to.",

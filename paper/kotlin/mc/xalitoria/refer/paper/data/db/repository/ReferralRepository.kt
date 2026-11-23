@@ -8,6 +8,7 @@ import mc.xalitoria.refer.paper.data.db.tables.ReferralTable
 import mc.xalitoria.refer.paper.data.model.Ranked
 import mc.xalitoria.refer.paper.data.model.Referral
 import mc.xalitoria.refer.paper.data.model.ReferralEntry
+import mc.xalitoria.refer.paper.data.model.ReferralInfo
 import mc.xalitoria.refer.paper.data.model.Standing
 import org.jetbrains.exposed.v1.core.ResultRow
 import org.jetbrains.exposed.v1.core.SortOrder
@@ -17,6 +18,7 @@ import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.core.inList
 import org.jetbrains.exposed.v1.core.isNotNull
 import org.jetbrains.exposed.v1.core.isNull
+import org.jetbrains.exposed.v1.core.neq
 import org.jetbrains.exposed.v1.core.plus
 import org.jetbrains.exposed.v1.jdbc.JdbcTransaction
 import org.jetbrains.exposed.v1.jdbc.insertIgnore
@@ -32,8 +34,14 @@ sealed interface Claim {
     /** The referral is recorded. */
     data object Created : Claim
 
-    /** The player was referred before, by [referrer]. */
-    data class Already(val referrer: UUID) : Claim
+    /** The player switched from an earlier open referral ([previousReferrer]) to this one; playtime was reset to 0. */
+    data class Switched(val previousReferrer: UUID) : Claim
+
+    /** The player was referred before, by [referrer] (locked in, already completed, removed, or the same referrer). */
+    data class Already(val referrer: UUID, val redeemed: Boolean = false, val removed: Boolean = false) : Claim
+
+    /** The player tried to refer themselves. */
+    data object Self : Claim
 }
 
 object ReferralRepository {
@@ -49,25 +57,60 @@ object ReferralRepository {
     )
 
     /**
-     * Records that [referred] (called [referredName]) joined with [referrer]'s address. A player has one referral, ever:
-     * the first claim wins, also when two servers claim at once, as the row's key is the referred player.
+     * Records that [referred] (called [referredName]) joined with [referrer]'s address. Never allows a player to refer
+     * themselves ([Claim.Self]). When [lockIn] is true, the first claim wins, also when two servers claim at once. When
+     * [lockIn] is false and the player already has an open (not completed and not removed) referral by another player,
+     * switches it to [referrer] and overwrites the existing playtime with 0 ([Claim.Switched]).
      */
-    suspend fun claim(referred: UUID, referredName: String, referrer: UUID, now: Long = System.currentTimeMillis()): Claim =
-        dbTransaction {
-            upsertPlayer(referred, referredName)
+    suspend fun claim(
+        referred: UUID,
+        referredName: String,
+        referrer: UUID,
+        lockIn: Boolean = true,
+        now: Long = System.currentTimeMillis(),
+    ): Claim = dbTransaction {
+        if (referred == referrer) return@dbTransaction Claim.Self
+        upsertPlayer(referred, referredName)
+        val id = referred.toKotlinUuid()
+        val existing = ReferralTable.selectAll().where { ReferralTable.referred eq id }.singleOrNull()?.toReferral()
+        if (existing == null) {
             val inserted = ReferralTable.insertIgnore {
-                it[ReferralTable.referred] = referred.toKotlinUuid()
+                it[ReferralTable.referred] = id
                 it[ReferralTable.referrer] = referrer.toKotlinUuid()
                 it[created] = now
             }
-            if (inserted.insertedCount > 0) Claim.Created
-            else Claim.Already(
-                ReferralTable.selectAll().where { ReferralTable.referred eq referred.toKotlinUuid() }.single()[ReferralTable.referrer].toJavaUuid()
-            )
+            if (inserted.insertedCount > 0) return@dbTransaction Claim.Created
+            val raced = ReferralTable.selectAll().where { ReferralTable.referred eq id }.single().toReferral()
+            return@dbTransaction Claim.Already(raced.referrer, raced.isRedeemed, raced.isRemoved)
         }
+        if (existing.referrer == referrer || existing.isRedeemed || existing.isRemoved || lockIn) {
+            return@dbTransaction Claim.Already(existing.referrer, existing.isRedeemed, existing.isRemoved)
+        }
+        val updated = ReferralTable.update({
+            (ReferralTable.referred eq id) and ReferralTable.redeemed.isNull() and ReferralTable.removed.isNull()
+        }) {
+            it[ReferralTable.referrer] = referrer.toKotlinUuid()
+            it[created] = now
+            it[playtime] = 0
+            it[announced] = false
+        }
+        if (updated == 1) Claim.Switched(existing.referrer)
+        else {
+            val after = ReferralTable.selectAll().where { ReferralTable.referred eq id }.single().toReferral()
+            Claim.Already(after.referrer, after.isRedeemed, after.isRemoved)
+        }
+    }
 
     suspend fun get(referred: UUID): Referral? = dbTransaction {
         ReferralTable.selectAll().where { ReferralTable.referred eq referred.toKotlinUuid() }.singleOrNull()?.toReferral()
+    }
+
+    /** The referral of [referred] paired with the referrer's latest name, or null when not referred. */
+    suspend fun info(referred: UUID): ReferralInfo? = dbTransaction {
+        val referral = ReferralTable.selectAll().where { ReferralTable.referred eq referred.toKotlinUuid() }.singleOrNull()?.toReferral()
+            ?: return@dbTransaction null
+        val referrerName = PlayerTable.selectAll().where { PlayerTable.uuid eq referral.referrer.toKotlinUuid() }.singleOrNull()?.get(PlayerTable.name) ?: "?"
+        ReferralInfo(referral, referrerName)
     }
 
     /** The referrals of the players [referred], by player; players without one are left out. Joins the transaction it is called in. */
@@ -80,23 +123,24 @@ object ReferralRepository {
     }
 
     /**
-     * Adds [millis] of active time to the referral of [referred], which only counts while it isn't complete. Added in the
-     * database, not set, so that nothing written by another server in the meantime is lost. Returns the new total, or null
-     * when there is no open referral: none, complete, or removed from the count.
+     * Adds [millis] of active time to the referral of [referred], which only counts while it isn't complete, removed, or a
+     * self-referral. Added in the database, not set, so that nothing written by another server in the meantime is lost.
+     * Returns the new total, or null when there is no open referral.
      */
     suspend fun addPlaytime(referred: UUID, millis: Long): Long? = dbTransaction {
         val id = referred.toKotlinUuid()
-        val open = (ReferralTable.referred eq id) and ReferralTable.redeemed.isNull() and ReferralTable.removed.isNull()
+        val open = (ReferralTable.referred eq id) and (ReferralTable.referrer neq id) and ReferralTable.redeemed.isNull() and ReferralTable.removed.isNull()
         if (millis > 0) ReferralTable.update({ open }) { it[playtime] = playtime + millis }
         ReferralTable.selectAll().where { open }.singleOrNull()?.get(ReferralTable.playtime)
     }
 
     /**
-     * Completes the referral of [referred], unless it is removed from the count. True for the caller that did it: of two
-     * servers racing, only one.
+     * Completes the referral of [referred], unless it is removed from the count or a self-referral. True for the caller
+     * that did it: of two servers racing, only one.
      */
     suspend fun redeem(referred: UUID, now: Long = System.currentTimeMillis()): Boolean = dbTransaction {
-        ReferralTable.update({ (ReferralTable.referred eq referred.toKotlinUuid()) and ReferralTable.redeemed.isNull() and ReferralTable.removed.isNull() }) {
+        val id = referred.toKotlinUuid()
+        ReferralTable.update({ (ReferralTable.referred eq id) and (ReferralTable.referrer neq id) and ReferralTable.redeemed.isNull() and ReferralTable.removed.isNull() }) {
             it[redeemed] = now
         } == 1
     }

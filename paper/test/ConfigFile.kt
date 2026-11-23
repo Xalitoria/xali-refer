@@ -17,6 +17,7 @@ class ConfigFile {
         config.validate()
         assertEquals(7200, config.playtime.requirement().inWholeSeconds)
         assertEquals(86_400, config.referral.window().inWholeSeconds)
+        assertTrue(config.referral.lockIn)
         assertEquals(["www", "play", "mc"], config.referral.reserved)
         assertEquals(DatabaseType.SQLITE, config.database.databaseType)
         assertEquals("xalirefer_", config.database.tablePrefix)
@@ -46,6 +47,7 @@ class ConfigFile {
         val text = Files.readString(dir.resolve("config.yml"))
         assertTrue("table-prefix: \"xalirefer_\"" in text || "table-prefix: xalirefer_" in text, text)
         assertTrue("requirement" in text, text)
+        assertTrue("lock-in: true" in text, text)
 
         Files.writeString(dir.resolve("config.yml"), text.replace("requirement: \"2h\"", "requirement: \"3h\"").replace("requirement: 2h", "requirement: 3h"))
         val again = YamlFile(dir.resolve("config.yml"), MainConfig.serializer(), ::MainConfig)

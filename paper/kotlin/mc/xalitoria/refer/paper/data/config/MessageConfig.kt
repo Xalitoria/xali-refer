@@ -43,6 +43,7 @@ data class MessageConfig(
         private val adminHelp: String = """
             &d/{0} &radmin give|take <player> [amount] &7- change a player's bonus referrals
             &d/{0} &radmin redeem <player> &7- complete a player's referral now
+            &d/{0} &radmin list <player> [page] &7- a player's referrals
             &d/{0} &radmin raffle &7- draw a player, with a ticket for every referral
             &d/{0} &radmin log player|alts <player> [page] &7- the addresses a player joined from, and the accounts sharing them
             &d/{0} &radmin log ip <address> [page] &7- the accounts that joined from an address (quote an IPv6 one)
@@ -68,6 +69,9 @@ data class MessageConfig(
     @Serializable
     data class Referral(
         private val joined: String = "$HEAD You joined with {0}'s referral. Play for {1} and they get a point!",
+        @SerialName("joined-locked")
+        private val joinedLocked: String = "$HEAD You joined with {0}'s referral. Play for {1} and they get a point! &eYou are locked in to this referral and can't switch.",
+        private val switched: String = "$HEAD You switched to {0}'s referral and your previous progress was reset. Play for {1} and they get a point!",
         @SerialName("unknown-referrer")
         private val unknownReferrer: String = "&c{0} has not played here, so the referral doesn't count.",
         val self: String = "&cYou can't use your own referral.",
@@ -75,6 +79,9 @@ data class MessageConfig(
         private val tooLate: String = "&cReferrals only count for players who joined in the last {0}.",
         @SerialName("already-referred")
         val alreadyReferred: String = "&cYou have been referred already.",
+        @SerialName("already-completed")
+        val alreadyCompleted: String = "&cYou have already completed a referral.",
+        private val locked: String = "&cYou are locked in to {0}'s referral and can't switch.",
         private val completed: String = "$HEAD &aYou have redeemed &f{0}&a's referral!",
         @SerialName("completed-referrer")
         private val completedReferrer: String = "$HEAD &f{0} &ahas redeemed your referral! You have &f{1}&a.",
@@ -82,8 +89,11 @@ data class MessageConfig(
         private val completedWhileAway: String = "$HEAD &aWhile you were away &f{0} &areferrals were redeemed: &f{1}",
     ) {
         fun joined(referrer: String, requirement: String): String = joined.formatArgs(referrer, requirement)
+        fun joinedLocked(referrer: String, requirement: String): String = joinedLocked.formatArgs(referrer, requirement)
+        fun switched(referrer: String, requirement: String): String = switched.formatArgs(referrer, requirement)
         fun unknownReferrer(name: String): String = unknownReferrer.formatArgs(name)
         fun tooLate(window: String): String = tooLate.formatArgs(window)
+        fun locked(referrer: String): String = locked.formatArgs(referrer)
         fun completed(referrer: String): String = completed.formatArgs(referrer)
         fun completedReferrer(player: String, total: String): String = completedReferrer.formatArgs(player, total)
         fun completedWhileAway(count: Int, players: String): String = completedWhileAway.formatArgs(count, players)
@@ -98,6 +108,8 @@ data class MessageConfig(
         @SerialName("pending-count")
         private val pendingCount: String = "&dStill playing for it: &f{0}",
         private val progress: String = "&dYour referral by {0}: &f{1}&7/{2}",
+        @SerialName("referral-done")
+        private val referralDone: String = "&dYour referral by {0}: &aDone",
         @SerialName("no-referral")
         val noReferral: String = "&7No one referred you.",
         @SerialName("top-header")
@@ -127,6 +139,7 @@ data class MessageConfig(
         fun position(position: Int): String = this.position.formatArgs(position)
         fun pendingCount(count: Int): String = pendingCount.formatArgs(count)
         fun progress(referrer: String, done: String, required: String): String = progress.formatArgs(referrer, done, required)
+        fun referralDone(referrer: String): String = referralDone.formatArgs(referrer)
         fun topHeader(page: Int, pages: Int): String = topHeader.formatArgs(page, pages)
         fun topEntry(position: Int, name: String, count: Int): String = topEntry.formatArgs(position, name, count)
         fun listHeader(name: String, page: Int, pages: Int): String = listHeader.formatArgs(name, page, pages)

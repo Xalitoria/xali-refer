@@ -2,6 +2,7 @@ package mc.xalitoria.refer.paper.data.config
 
 import com.charleskorn.kaml.YamlComment
 import com.xalitoria.util.message.TimeWords
+import com.xalitoria.util.time.Period
 import com.xalitoria.util.message.formatArgs
 import com.xalitoria.util.serial.message.State
 import kotlinx.serialization.SerialName
@@ -37,7 +38,7 @@ data class MessageConfig(
             &d/{0} &r- your referral address and how your referrals are doing
             &d/{0} &rinfo [player] &7- the same for another player
             &d/{0} &rip &7- the address to share
-            &d/{0} &rtop [page] &7- who referred the most players
+            &d/{0} &rtop [day|week|month|year|rolling_day|rolling_week|rolling_month|rolling_year|all] [page] &7- who referred the most players
             &d/{0} &rlist [page] &7- the players you referred and how far they are
         """.trimIndent(),
         private val adminHelp: String = """
@@ -114,6 +115,26 @@ data class MessageConfig(
         val noReferral: String = "&7No one referred you.",
         @SerialName("top-header")
         private val topHeader: String = "$HEAD &dTop referrers &7({0}/{1})",
+        @SerialName("top-header-period")
+        private val topHeaderPeriod: String = "$HEAD &dTop referrers, {0} &7({1}/{2})",
+        @SerialName("period-day")
+        val periodDay: String = "today",
+        @SerialName("period-week")
+        val periodWeek: String = "this week",
+        @SerialName("period-month")
+        val periodMonth: String = "this month",
+        @SerialName("period-year")
+        val periodYear: String = "this year",
+        @SerialName("period-rolling-day")
+        val periodRollingDay: String = "in the last 24 hours",
+        @SerialName("period-rolling-week")
+        val periodRollingWeek: String = "in the last 7 days",
+        @SerialName("period-rolling-month")
+        val periodRollingMonth: String = "in the last 30 days",
+        @SerialName("period-rolling-year")
+        val periodRollingYear: String = "in the last 365 days",
+        @SerialName("period-all")
+        val periodAll: String = "of all time",
         @SerialName("top-entry")
         private val topEntry: String = "&d#{0} &f{1} &7- {2}",
         @SerialName("top-empty")
@@ -141,6 +162,23 @@ data class MessageConfig(
         fun progress(referrer: String, done: String, required: String): String = progress.formatArgs(referrer, done, required)
         fun referralDone(referrer: String): String = referralDone.formatArgs(referrer)
         fun topHeader(page: Int, pages: Int): String = topHeader.formatArgs(page, pages)
+
+        /** The heading of the board of [period]; all of time has [topHeader]. */
+        fun topHeader(period: Period, page: Int, pages: Int): String =
+            if (period == Period.ALL) topHeader(page, pages) else topHeaderPeriod.formatArgs(period(period), page, pages)
+
+        /** How [period] is named in a heading. */
+        fun period(period: Period): String = when (period) {
+            Period.DAY -> periodDay
+            Period.WEEK -> periodWeek
+            Period.MONTH -> periodMonth
+            Period.YEAR -> periodYear
+            Period.ROLLING_DAY -> periodRollingDay
+            Period.ROLLING_WEEK -> periodRollingWeek
+            Period.ROLLING_MONTH -> periodRollingMonth
+            Period.ROLLING_YEAR -> periodRollingYear
+            Period.ALL -> periodAll
+        }
         fun topEntry(position: Int, name: String, count: Int): String = topEntry.formatArgs(position, name, count)
         fun listHeader(name: String, page: Int, pages: Int): String = listHeader.formatArgs(name, page, pages)
         fun listEntry(name: String, status: String): String = listEntry.formatArgs(name, status)

@@ -3,6 +3,7 @@ package mc.xalitoria.refer.paper.data.config
 import com.charleskorn.kaml.YamlComment
 import com.xalitoria.util.config.DatabaseConfig
 import com.xalitoria.util.kotlin.parseDuration
+import com.xalitoria.util.time.PeriodClock
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlin.time.Duration
@@ -85,13 +86,25 @@ data class MainConfig(
 
     @Serializable
     data class Leaderboard(
-        @YamlComment("How often /refer top and the placeholders are brought up to date from the database.")
+        @YamlComment("How often /refer top, position and the top_* placeholders are brought up to date from the database.")
         val refresh: String = "5m",
         @YamlComment("Lines per page of /refer top and /refer list.")
         @SerialName("per-page")
         val perPage: Int = 10,
+        @SerialName("time-zone")
+        @YamlComment(
+            "The clock the day, week, month and year of the leaderboards follow: a time zone such as Europe/Paris or America/New_York.",
+            "Empty is the time zone of the server.",
+        )
+        val timeZone: String = "",
+        @SerialName("week-starts-on")
+        @YamlComment("The first day of a week of the leaderboards: monday (ISO 8601, the week number most calendars show) or sunday, saturday...")
+        val weekStartsOn: String = "monday",
     ) {
         fun refresh(): Duration = parseDuration("leaderboard.refresh", refresh)
+
+        /** The clock of the leaderboards; fails with the key named when a setting is wrong. */
+        fun clock(): PeriodClock = PeriodClock.of(timeZone, weekStartsOn)
     }
 
     @Serializable
@@ -109,6 +122,7 @@ data class MainConfig(
         referral.window()
         require(playtime.requirement() > Duration.ZERO) { "playtime.requirement must be more than 0s" }
         leaderboard.refresh()
+        leaderboard.clock()
         require(leaderboard.perPage >= 1) { "leaderboard.per-page must be at least 1" }
         require(domain.isNotBlank() && !domain.startsWith('.')) { "domain must be a host name such as xalitoria.com" }
     }

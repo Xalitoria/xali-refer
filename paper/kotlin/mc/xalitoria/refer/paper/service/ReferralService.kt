@@ -3,6 +3,8 @@ package mc.xalitoria.refer.paper.service
 import com.xalitoria.util.bukkit.runConsoleCommand
 import com.xalitoria.util.message.fail
 import com.xalitoria.util.message.send
+import com.xalitoria.util.time.Period
+import com.xalitoria.util.time.Snapshot
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -18,10 +20,10 @@ import mc.xalitoria.refer.paper.data.model.Profile
 import mc.xalitoria.refer.paper.data.model.Referral
 import mc.xalitoria.refer.paper.data.model.ReferralInfo
 import mc.xalitoria.refer.paper.data.model.Ranked
+import mc.xalitoria.refer.paper.data.model.Standing
 import net.xalitoria.playtime.PlaytimeListener
 import org.bukkit.entity.Player
 import java.util.UUID
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.random.Random
 
@@ -30,40 +32,38 @@ import kotlin.random.Random
  * hands it over to [credit]) and the referral is complete once they have played long enough ([complete]).
  */
 class ReferralService(private val plugin: XaliRefer) {
-    private val board = AtomicReference<List<Ranked>>(emptyList())
+    private val boards = AtomicReference<Map<Period, Snapshot<Ranked>>>(emptyMap())
 
-    /**
-     * What the database holds for each online player's own referral (open, completed, or none). Placeholders are asked on a
-     * region thread, which must not wait for the database, so what they show comes from here.
-     */
-    private val online = ConcurrentHashMap<UUID, CachedState>()
-
-    /** Serializes per-player mutations ([arrive], [refer], [credit], [complete], [remove], [restore]) without growing over time. */
+    /** Serializes per-player referral mutations ([arrive], [refer], [credit], [complete], [remove], [restore]) without growing over time. */
     private val locks = Array(LOCK_STRIPES) { Mutex() }
 
-    /** The referral of a player who is not online here, as the database holds it, for the placeholders; see [OfflineCache]. */
-    private val offline = OfflineCache(plugin.scope, { OFFLINE_MAX_AGE_MILLIS }, { player, e -> plugin.logger.warning("Could not read the referral of $player: ${e.message}") }) {
+    /**
+     * Serializes per-player standing updates ([addBonus], [completeLocked], [remove], [restore], [arrive]).
+     * Always acquired after [locks] when both are held, never before.
+     */
+    private val standingLocks = Array(LOCK_STRIPES) { Mutex() }
+
+    /**
+     * Each player's own referral (open, completed, or none), kept in memory for the placeholders; loaded on join, updated
+     * immediately on local changes, and refreshed in the background after [CACHE_MAX_AGE_MILLIS] while asked for.
+     */
+    private val referrals = OfflineCache(plugin.scope, { CACHE_MAX_AGE_MILLIS }, { player, e -> plugin.logger.warning("Could not read the referral of $player: ${e.message}") }) {
         ReferralRepository.info(it)
     }
 
-    private sealed interface CachedState {
-        data object None : CachedState
-        data class Open(val millis: Long, val referrer: UUID, val referrerName: String) : CachedState
-        data class Done(val millis: Long, val referrer: UUID, val referrerName: String) : CachedState
+    /**
+     * Each player's referral standing (completed referrals, bonus, and total), kept in memory for the `count*` placeholders;
+     * loaded on join, updated immediately on local changes, and refreshed in the background after [CACHE_MAX_AGE_MILLIS]
+     * while asked for. Separate from the boards so bonuses and completions show immediately and zero/negative totals still keep
+     * their referral and bonus parts.
+     */
+    private val standings = OfflineCache(plugin.scope, { CACHE_MAX_AGE_MILLIS }, { player, e -> plugin.logger.warning("Could not read the standing of $player: ${e.message}") }) {
+        ReferralRepository.standing(it, "")
     }
 
     private fun lockFor(uuid: UUID): Mutex = locks[(uuid.hashCode() and Int.MAX_VALUE) % LOCK_STRIPES]
 
-    private fun toCachedState(info: ReferralInfo?): CachedState {
-        val referral = info?.referral ?: return CachedState.None
-        if (referral.isRemoved || referral.isSelf) return CachedState.None
-        return if (referral.isRedeemed) CachedState.Done(referral.playtimeMillis, referral.referrer, info.referrerName)
-        else CachedState.Open(referral.playtimeMillis, referral.referrer, info.referrerName)
-    }
-
-    private fun cacheOnline(uuid: UUID, state: CachedState) {
-        if (plugin.server.getPlayer(uuid) != null) online[uuid] = state
-    }
+    private fun standingLockFor(uuid: UUID): Mutex = standingLocks[(uuid.hashCode() and Int.MAX_VALUE) % LOCK_STRIPES]
 
     private val config get() = plugin.config.data
     private val msg get() = plugin.messageConfig.data
@@ -77,8 +77,12 @@ class ReferralService(private val plugin: XaliRefer) {
         plugin.scope.launch {
             while (isActive) {
                 refreshBoard()
-                offline.sweep()
-                delay(config.leaderboard.refresh())
+                val keepOnline = { id: UUID -> plugin.server.getPlayer(id) != null }
+                referrals.sweep(keepOnline)
+                standings.sweep(keepOnline)
+                // Not past midnight, when the board of the day (and of a week, month or year that ends with it) starts over.
+                val now = System.currentTimeMillis()
+                delay(minOf(config.leaderboard.refresh().inWholeMilliseconds, config.leaderboard.clock().nextBoundary(now) - now + 1_000))
             }
         }
     }
@@ -90,12 +94,22 @@ class ReferralService(private val plugin: XaliRefer) {
 
     /**
      * A player comes in: their row, the address they joined from ([address], see [IpRepository.normalize]) for the log, the
-     * referral they are finishing and referrals that were completed while they were away.
+     * referral they are finishing, their current standing, and referrals that were completed while they were away.
      */
     suspend fun arrive(player: Player, address: String?) {
         val uuid = player.uniqueId
         lockFor(uuid).withLock {
             PlayerRepository.seen(uuid, player.name)
+            val info = ReferralRepository.info(uuid)
+            referrals.put(uuid, info)
+            standingLockFor(uuid).withLock {
+                standings.put(uuid, ReferralRepository.standing(uuid, player.name))
+            }
+            val referral = info?.referral
+            if (referral != null && !referral.isRemoved && !referral.isSelf && !referral.isRedeemed) {
+                debug("{0} is finishing a referral by {1}: {2} ms of {3}", player.name, info.referrerName, referral.playtimeMillis, required)
+            }
+
             if (address != null && config.log.enabled) {
                 // The log is for admins; failing to write it must not keep the player from their referral.
                 try {
@@ -103,12 +117,6 @@ class ReferralService(private val plugin: XaliRefer) {
                 } catch (e: Exception) {
                     plugin.logger.fail("Failed to log the address of ${player.name}", e)
                 }
-            }
-
-            val state = toCachedState(ReferralRepository.info(uuid))
-            cacheOnline(uuid, state)
-            if (state is CachedState.Open) {
-                debug("{0} is finishing a referral by {1}: {2} ms of {3}", player.name, state.referrerName, state.millis, required)
             }
 
             val completed = ReferralRepository.takeUnannounced(uuid)
@@ -178,15 +186,14 @@ class ReferralService(private val plugin: XaliRefer) {
             }
 
             val requirement = words(config.playtime.requirement().inWholeSeconds)
-            when (val claim = ReferralRepository.claim(uuid, player.name, referrer.uuid, lockIn = lockIn)) {
+            val now = System.currentTimeMillis()
+            when (val claim = ReferralRepository.claim(uuid, player.name, referrer.uuid, lockIn = lockIn, now = now)) {
                 Claim.Created -> {
-                    cacheOnline(uuid, CachedState.Open(0, referrer.uuid, referrer.name))
-                    offline.invalidate(uuid)
+                    referrals.put(uuid, ReferralInfo(Referral(uuid, referrer.uuid, now, 0, null, null, null, false), referrer.name))
                     player send if (lockIn) msg.referral.joinedLocked(referrer.name, requirement) else msg.referral.joined(referrer.name, requirement)
                 }
                 is Claim.Switched -> {
-                    cacheOnline(uuid, CachedState.Open(0, referrer.uuid, referrer.name))
-                    offline.invalidate(uuid)
+                    referrals.put(uuid, ReferralInfo(Referral(uuid, referrer.uuid, now, 0, null, null, null, false), referrer.name))
                     debug("{0} switched referral to {1}, resetting playtime", player.name, referrer.name)
                     player send msg.referral.switched(referrer.name, requirement)
                 }
@@ -223,8 +230,8 @@ class ReferralService(private val plugin: XaliRefer) {
 
     /** The player leaves; what they earned since the last credit still arrives, and is counted. */
     fun leave(uuid: UUID) {
-        online.remove(uuid)
-        offline.invalidate(uuid)
+        referrals.invalidate(uuid)
+        standings.invalidate(uuid)
     }
 
     // --- Playing ---------------------------------------------------------------------------------------------
@@ -237,7 +244,6 @@ class ReferralService(private val plugin: XaliRefer) {
     suspend fun credit(player: UUID, millis: Long) {
         var completed = false
         lockFor(player).withLock {
-            offline.invalidate(player)
             val total = try {
                 ReferralRepository.addPlaytime(player, millis)
             } catch (e: Exception) {
@@ -246,13 +252,16 @@ class ReferralService(private val plugin: XaliRefer) {
             }
             if (total == null) {
                 // There is no open referral: none, completed from another server, or removed.
-                if (online[player] is CachedState.Open) {
-                    cacheOnline(player, toCachedState(ReferralRepository.info(player)))
+                if (referrals.peek(player)?.value?.referral?.let { !it.isRemoved && !it.isSelf } == true) {
+                    referrals.put(player, ReferralRepository.info(player))
                 }
                 return
             }
-            online.computeIfPresent(player) { _, current ->
-                if (current is CachedState.Open) current.copy(millis = total) else current
+            val current = referrals.peek(player)?.value
+            if (current != null && !current.referral.isRedeemed && !current.referral.isRemoved && !current.referral.isSelf) {
+                referrals.put(player, current.copy(referral = current.referral.copy(playtimeMillis = total)))
+            } else {
+                referrals.put(player, ReferralRepository.info(player))
             }
             if (total >= required) completed = completeLocked(player)
         }
@@ -260,16 +269,24 @@ class ReferralService(private val plugin: XaliRefer) {
     }
 
     /**
-     * Active milliseconds [referral] has as of now: what the database holds, and what its player has earned since XaliPlaytime
-     * last handed time over (nothing for a player who is not online here). Answered from memory.
+     * Active milliseconds [referral] has as of now, capped at [required]: what the database holds, plus what its player has
+     * earned since XaliPlaytime last handed time over (nothing for a player who is not online here). Answered from memory.
      */
     fun progress(referral: Referral): Long {
-        val state = online[referral.referred] as? CachedState.Open ?: return referral.playtimeMillis
-        return state.millis + plugin.playtime.pendingActive(referral.referred)
+        val raw = if (referral.isRedeemed || referral.isRemoved || referral.isSelf || plugin.server.getPlayer(referral.referred) == null) {
+            referral.playtimeMillis
+        } else {
+            referral.playtimeMillis + plugin.playtime.pendingActive(referral.referred)
+        }
+        return raw.coerceIn(0, required.coerceAtLeast(0))
     }
 
-    /** [progress] of the referral [uuid] is finishing on this server, or null when there isn't one. */
-    fun progress(uuid: UUID): Long? = (online[uuid] as? CachedState.Open)?.let { it.millis + plugin.playtime.pendingActive(uuid) }
+    /** [progress] of the referral [uuid] is finishing on this server, capped at [required], or null when there isn't one. */
+    fun progress(uuid: UUID): Long? {
+        if (plugin.server.getPlayer(uuid) == null) return null
+        val referral = referrals.peek(uuid)?.value?.referral?.takeIf { !it.isRedeemed && !it.isRemoved && !it.isSelf } ?: return null
+        return (referral.playtimeMillis + plugin.playtime.pendingActive(uuid)).coerceIn(0, required.coerceAtLeast(0))
+    }
 
     /** How far the referral of a player is, for a placeholder. */
     sealed interface Progress {
@@ -285,12 +302,12 @@ class ReferralService(private val plugin: XaliRefer) {
         /** A completed referral, with the active milliseconds it had and who referred the player. */
         data class Done(val millis: Long, val referrer: String) : Progress
 
-        /** Active seconds counted towards the referral; 0 when there is none, null while an offline player is being read. */
-        fun seconds(): Long? = when (this) {
+        /** Active seconds counted towards the referral, capped at [required]; 0 when there is none, null while an offline player is being read. */
+        fun seconds(required: Long): Long? = when (this) {
             Unknown -> null
             None -> 0
-            is Open -> millis / 1000
-            is Done -> millis / 1000
+            is Open -> millis.coerceIn(0, required.coerceAtLeast(0)) / 1000
+            is Done -> millis.coerceIn(0, required.coerceAtLeast(0)) / 1000
         }
 
         /** Percent of [required] done; empty while loading, 0 with no referral, 100 when complete. */
@@ -313,24 +330,46 @@ class ReferralService(private val plugin: XaliRefer) {
     }
 
     /**
-     * [progress] for a player who may not be online here ([isOnline] says whether they are): from memory for one who is, and for one who
-     * is not, what the database held of their referral when it was last read in the background.
+     * [progress] for a player who may not be online here ([isOnline] says whether they are): answered from memory, adding
+     * live pending playtime from XaliPlaytime when [isOnline] is true, and refreshed in the background after
+     * [CACHE_MAX_AGE_MILLIS].
      */
     fun progressOf(uuid: UUID, isOnline: Boolean): Progress {
-        when (val state = online[uuid]) {
-            is CachedState.Open -> return Progress.Open(state.millis + plugin.playtime.pendingActive(uuid), state.referrerName)
-            is CachedState.Done -> return Progress.Done(state.millis, state.referrerName)
-            CachedState.None -> return Progress.None
-            null -> if (isOnline) return Progress.None
-        }
-        val read = offline.get(uuid) ?: return Progress.Unknown
+        val read = referrals.get(uuid) ?: return if (isOnline) Progress.None else Progress.Unknown
         val info = read.value
         val referral = info?.referral
         return when {
             referral == null || referral.isRemoved || referral.isSelf -> Progress.None
             referral.isRedeemed -> Progress.Done(referral.playtimeMillis, info.referrerName)
-            else -> Progress.Open(referral.playtimeMillis, info.referrerName)
+            else -> Progress.Open(referral.playtimeMillis + if (isOnline) plugin.playtime.pendingActive(uuid) else 0L, info.referrerName)
         }
+    }
+
+    /**
+     * What [uuid] has as of now: completed referrals, bonus referrals, and their total (never below 0). Answered from
+     * memory so placeholders never wait for the database, and refreshed in the background after [CACHE_MAX_AGE_MILLIS];
+     * while the first background read of an uncached player is under way, falls back to the leaderboard snapshot or zeroes.
+     */
+    fun standingOf(uuid: UUID): Standing {
+        standings.get(uuid)?.value?.let { return it }
+        return leaderboard().firstOrNull { it.standing.uuid == uuid }?.standing ?: Standing(uuid, "", 0, 0)
+    }
+
+    /** Writes a freshly read [standing] into memory so placeholders reflect it straight away. */
+    fun cacheStanding(uuid: UUID, standing: Standing) {
+        standings.put(uuid, standing)
+    }
+
+    /**
+     * Adds [amount] (negative to take) to the bonus of [uuid], updates the cached standing straight away so placeholders
+     * show it immediately, and brings the leaderboard up to date. Returns the player's new bonus.
+     */
+    suspend fun addBonus(uuid: UUID, name: String, amount: Int): Int {
+        val standing = standingLockFor(uuid).withLock {
+            ReferralRepository.addBonusAndStanding(uuid, name, amount).also { standings.put(uuid, it) }
+        }
+        refreshBoard()
+        return standing.bonus
     }
 
     /**
@@ -346,14 +385,16 @@ class ReferralService(private val plugin: XaliRefer) {
     private suspend fun completeLocked(referred: UUID): Boolean {
         val referral = ReferralRepository.get(referred) ?: return false
         if (referral.isSelf) return false
-        if (!ReferralRepository.redeem(referred)) return false
-        offline.invalidate(referred)
+        val now = System.currentTimeMillis()
+        if (!ReferralRepository.redeem(referred, now = now)) return false
 
         val names = PlayerRepository.getAll(listOf(referred, referral.referrer))
         val player = names[referred]?.name ?: "?"
         val referrer = names[referral.referrer]?.name ?: "?"
-        cacheOnline(referred, CachedState.Done(referral.playtimeMillis, referral.referrer, referrer))
-        val standing = ReferralRepository.standing(referral.referrer, referrer)
+        referrals.put(referred, ReferralInfo(referral.copy(redeemed = now), referrer))
+        val standing = standingLockFor(referral.referrer).withLock {
+            ReferralRepository.standing(referral.referrer, referrer).also { standings.put(referral.referrer, it) }
+        }
         debug("{0}'s referral by {1} is complete", player, referrer)
 
         plugin.server.getPlayer(referred)?.send(msg.referral.completed(referrer))
@@ -385,9 +426,15 @@ class ReferralService(private val plugin: XaliRefer) {
      */
     suspend fun remove(referred: UUID, by: String): Boolean {
         val removed = lockFor(referred).withLock {
+            val existing = ReferralRepository.get(referred)
             if (!ReferralRepository.remove(referred, by)) return@withLock false
-            cacheOnline(referred, CachedState.None)
-            offline.invalidate(referred)
+            referrals.put(referred, null)
+            if (existing != null && !existing.isSelf && existing.isRedeemed) {
+                standingLockFor(existing.referrer).withLock {
+                    val referrerName = PlayerRepository.get(existing.referrer)?.name ?: "?"
+                    standings.put(existing.referrer, ReferralRepository.standing(existing.referrer, referrerName))
+                }
+            }
             debug("{0} removed the referral of {1}", by, referred)
             true
         }
@@ -402,17 +449,21 @@ class ReferralService(private val plugin: XaliRefer) {
     suspend fun restore(referred: UUID): Boolean {
         val restored = lockFor(referred).withLock {
             if (!ReferralRepository.restore(referred)) return@withLock false
-            offline.invalidate(referred)
             val info = ReferralRepository.info(referred)
             val referral = info?.referral
             if (referral != null && !referral.isSelf) {
                 if (!referral.isRedeemed && referral.playtimeMillis >= required) {
                     completeLocked(referred)
                 } else {
-                    cacheOnline(referred, toCachedState(info))
+                    referrals.put(referred, info)
+                    if (referral.isRedeemed) {
+                        standingLockFor(referral.referrer).withLock {
+                            standings.put(referral.referrer, ReferralRepository.standing(referral.referrer, info.referrerName))
+                        }
+                    }
                 }
             } else {
-                cacheOnline(referred, CachedState.None)
+                referrals.put(referred, null)
             }
             debug("The referral of {0} is restored", referred)
             true
@@ -423,14 +474,26 @@ class ReferralService(private val plugin: XaliRefer) {
 
     // --- The leaderboard -------------------------------------------------------------------------------------
 
-    /** Everyone with a completed referral, as of the last refresh. */
-    fun leaderboard(): List<Ranked> = board.get()
+    /**
+     * Everyone with a completed referral in [period] on the server's clock, as of the last refresh; of all time it has the bonuses too.
+     * Empty for a calendar period that ended since (yesterday's board is not today's) until it is read again, which happens at midnight.
+     */
+    fun leaderboard(period: Period = Period.ALL): List<Ranked> = boards.get()[period]?.at().orEmpty()
 
-    fun positionOf(uuid: UUID): Int? = board.get().firstOrNull { it.standing.uuid == uuid }?.position
+    fun positionOf(uuid: UUID, period: Period = Period.ALL): Int? = leaderboard(period).firstOrNull { it.standing.uuid == uuid }?.position
+
+    /** The referrals [uuid] completed in [period]; 0 for all but the players on that board. */
+    fun countIn(uuid: UUID, period: Period): Int =
+        if (period == Period.ALL) standingOf(uuid).total else leaderboard(period).firstOrNull { it.standing.uuid == uuid }?.standing?.referrals ?: 0
 
     suspend fun refreshBoard() {
         try {
-            board.set(ReferralRepository.leaderboard())
+            val clock = config.leaderboard.clock()
+            val now = System.currentTimeMillis()
+            boards.set(Period.entries.associateWith { period ->
+                val window = clock.window(period, now)
+                Snapshot(window, ReferralRepository.leaderboard(window))
+            })
         } catch (e: Exception) {
             plugin.logger.fail("Failed to refresh the leaderboard", e)
         }
@@ -446,7 +509,7 @@ class ReferralService(private val plugin: XaliRefer) {
     fun profileOf(player: Player) = Profile(player.uniqueId, player.name)
 
     companion object {
-        private const val OFFLINE_MAX_AGE_MILLIS = 30_000L
+        private const val CACHE_MAX_AGE_MILLIS = 15_000L
         private const val LOCK_STRIPES = 64
         private val NAME = Regex("[a-z0-9_]{1,24}")
 

@@ -1,5 +1,6 @@
 package mc.xalitoria.refer.paper.data.db.repository
 
+import com.xalitoria.util.time.Window
 import mc.xalitoria.refer.paper.data.db.DatabaseManager.dbTransaction
 import mc.xalitoria.refer.paper.data.db.repository.PlayerRepository.upsertPlayer
 import mc.xalitoria.refer.paper.data.db.tables.BonusTable
@@ -15,9 +16,11 @@ import org.jetbrains.exposed.v1.core.SortOrder
 import org.jetbrains.exposed.v1.core.and
 import org.jetbrains.exposed.v1.core.count
 import org.jetbrains.exposed.v1.core.eq
+import org.jetbrains.exposed.v1.core.greaterEq
 import org.jetbrains.exposed.v1.core.inList
 import org.jetbrains.exposed.v1.core.isNotNull
 import org.jetbrains.exposed.v1.core.isNull
+import org.jetbrains.exposed.v1.core.less
 import org.jetbrains.exposed.v1.core.neq
 import org.jetbrains.exposed.v1.core.plus
 import org.jetbrains.exposed.v1.jdbc.JdbcTransaction
@@ -198,29 +201,40 @@ object ReferralRepository {
         rows.map { names[it.referred] ?: "?" }
     }
 
-    /** One player's standing. */
-    suspend fun standing(uuid: UUID, name: String): Standing = dbTransaction {
+    private fun JdbcTransaction.standingOf(uuid: UUID, name: String): Standing {
         val id = uuid.toKotlinUuid()
-        val referrals = ReferralTable.selectAll().where { (ReferralTable.referrer eq id) and ReferralTable.redeemed.isNotNull() and ReferralTable.removed.isNull() }.count().toInt()
+        val referrals = ReferralTable.selectAll().where {
+            (ReferralTable.referrer eq id) and (ReferralTable.referred neq id) and ReferralTable.redeemed.isNotNull() and ReferralTable.removed.isNull()
+        }.count().toInt()
         val bonus = BonusTable.selectAll().where { BonusTable.player eq id }.singleOrNull()?.get(BonusTable.amount) ?: 0
-        Standing(uuid, name, referrals, bonus)
+        return Standing(uuid, name, referrals, bonus)
     }
 
-    /** Everyone with a completed referral or a bonus, most first; equal totals share a place. */
-    suspend fun leaderboard(): List<Ranked> = dbTransaction {
+    /** One player's standing. */
+    suspend fun standing(uuid: UUID, name: String): Standing = dbTransaction { standingOf(uuid, name) }
+
+    /**
+     * Everyone with a completed referral or a bonus, most first; equal totals share a place. With a [window] other than all of time it is
+     * the referrals that were completed inside it (when their `redeemed` time says), and no bonus: an admin's bonus has no time, it
+     * corrects the total of all time.
+     */
+    suspend fun leaderboard(window: Window = Window.ALL): List<Ranked> = dbTransaction {
         val counted = ReferralTable.referred.count()
         val referrals = ReferralTable.select(ReferralTable.referrer, counted)
-            .where { ReferralTable.redeemed.isNotNull() and ReferralTable.removed.isNull() }
+            .where {
+                (ReferralTable.referrer neq ReferralTable.referred) and ReferralTable.redeemed.isNotNull() and ReferralTable.removed.isNull() and
+                    (ReferralTable.redeemed greaterEq window.from) and (ReferralTable.redeemed less window.until)
+            }
             .groupBy(ReferralTable.referrer)
             .associate { it[ReferralTable.referrer].toJavaUuid() to it[counted].toInt() }
-        val bonuses = BonusTable.selectAll().associate { it[BonusTable.player].toJavaUuid() to it[BonusTable.amount] }
+        val bonuses = if (window == Window.ALL) BonusTable.selectAll().associate { it[BonusTable.player].toJavaUuid() to it[BonusTable.amount] } else emptyMap()
         val ids = referrals.keys + bonuses.keys
         val names = names(ids)
         rank(ids.map { Standing(it, names[it] ?: "?", referrals[it] ?: 0, bonuses[it] ?: 0) })
     }
 
-    /** Adds [amount] (negative to take) to the bonus of [uuid] and returns the new bonus. */
-    suspend fun addBonus(uuid: UUID, name: String, amount: Int): Int = dbTransaction {
+    /** Adds [amount] (negative to take) to the bonus of [uuid] and returns their updated [Standing]. */
+    suspend fun addBonusAndStanding(uuid: UUID, name: String, amount: Int): Standing = dbTransaction {
         upsertPlayer(uuid, name)
         val id = uuid.toKotlinUuid()
         val updated = BonusTable.update({ BonusTable.player eq id }) { it[BonusTable.amount] = BonusTable.amount + amount }
@@ -232,8 +246,11 @@ object ReferralRepository {
             // Another server made the row in the meantime.
             if (inserted.insertedCount == 0) BonusTable.update({ BonusTable.player eq id }) { it[BonusTable.amount] = BonusTable.amount + amount }
         }
-        BonusTable.selectAll().where { BonusTable.player eq id }.single()[BonusTable.amount]
+        standingOf(uuid, name)
     }
+
+    /** Adds [amount] (negative to take) to the bonus of [uuid] and returns the new bonus. */
+    suspend fun addBonus(uuid: UUID, name: String, amount: Int): Int = addBonusAndStanding(uuid, name, amount).bonus
 
     private fun names(uuids: Collection<UUID>): Map<UUID, String> {
         if (uuids.isEmpty()) return emptyMap()

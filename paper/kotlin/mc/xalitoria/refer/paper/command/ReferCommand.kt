@@ -9,6 +9,7 @@ import com.mojang.brigadier.context.CommandContext
 import com.xalitoria.util.message.fail
 import com.xalitoria.util.message.pass
 import com.xalitoria.util.message.send
+import com.xalitoria.util.time.Period
 import io.papermc.paper.command.brigadier.CommandSourceStack
 import io.papermc.paper.command.brigadier.Commands
 import kotlinx.coroutines.launch
@@ -54,8 +55,16 @@ class ReferCommand(private val plugin: XaliRefer) {
             .then(playerArgument().executes { run(it) { sender -> info(sender, it.getArgument("player", String::class.java)) } })
         )
         .then(Commands.literal("top")
-            .executes { run(it) { sender -> top(sender, 1) } }
-            .then(page().executes { run(it) { sender -> top(sender, it.getArgument("page", Int::class.java)) } })
+            .executes { run(it) { sender -> top(sender, Period.ALL, 1) } }
+            .then(page().executes { run(it) { sender -> top(sender, Period.ALL, it.getArgument("page", Int::class.java)) } })
+            .then(Commands.argument("period", StringArgumentType.word())
+                .suggests { _, builder ->
+                    Period.entries.map { it.key }.filter { it.startsWith(builder.remaining, ignoreCase = true) }.forEach(builder::suggest)
+                    builder.buildFuture()
+                }
+                .executes { run(it) { sender -> top(sender, periodOf(it), 1) } }
+                .then(page().executes { run(it) { sender -> top(sender, periodOf(it), it.getArgument("page", Int::class.java)) } })
+            )
         )
         .then(Commands.literal("list")
             .executes { run(it) { sender -> withSelf(sender) { player -> list(sender, profile(player), 1) } } }
@@ -188,6 +197,7 @@ class ReferCommand(private val plugin: XaliRefer) {
     private fun info(sender: CommandSender, name: String) = async(sender) {
         val profile = find(sender, name) ?: return@async
         val standing = ReferralRepository.standing(profile.uuid, profile.name)
+        service.cacheStanding(profile.uuid, standing)
         val pending = ReferralRepository.pendingCount(profile.uuid)
         val position = service.positionOf(profile.uuid)
         sender send msg.info.header(profile.name)
@@ -212,12 +222,15 @@ class ReferCommand(private val plugin: XaliRefer) {
         }
     }
 
-    private fun top(sender: CommandSender, page: Int) {
-        val board = service.leaderboard()
+    private fun periodOf(context: CommandContext<CommandSourceStack>): Period =
+        Period.parse(context.getArgument("period", String::class.java)) ?: Period.ALL
+
+    private fun top(sender: CommandSender, period: Period, page: Int) {
+        val board = service.leaderboard(period)
         val perPage = plugin.config.data.leaderboard.perPage
         val pages = max(1, (board.size + perPage - 1) / perPage)
         val shown = page.coerceIn(1, pages)
-        sender send msg.info.topHeader(shown, pages)
+        sender send msg.info.topHeader(period, shown, pages)
         if (board.isEmpty()) sender send msg.info.topEmpty
         board.drop((shown - 1) * perPage).take(perPage).forEach {
             sender send msg.info.topEntry(it.position, it.standing.name, it.standing.total)
@@ -252,10 +265,9 @@ class ReferCommand(private val plugin: XaliRefer) {
     private fun bonus(sender: CommandSender, name: String, amount: Int) = async(sender) {
         val profile = find(sender, name) ?: return@async
         // The bonus itself, which may be below zero: the total a player is ranked by never is.
-        val total = ReferralRepository.addBonus(profile.uuid, profile.name, amount)
+        val total = service.addBonus(profile.uuid, profile.name, amount)
         debug("{0} changed the bonus of {1} by {2}", sender.name, profile.name, amount)
         sender pass if (amount > 0) msg.admin.given(profile.name, amount, total) else msg.admin.taken(profile.name, -amount, total)
-        service.refreshBoard()
     }
 
     private fun redeem(sender: CommandSender, name: String) = async(sender) {

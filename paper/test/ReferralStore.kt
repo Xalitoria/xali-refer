@@ -1,5 +1,9 @@
 import com.zaxxer.hikari.HikariConfig
 import com.zaxxer.hikari.HikariDataSource
+import com.xalitoria.util.time.Period
+import com.xalitoria.util.time.PeriodClock
+import java.time.LocalDateTime
+import java.time.ZoneOffset
 import kotlinx.coroutines.runBlocking
 import mc.xalitoria.refer.paper.data.config.MainConfig
 import mc.xalitoria.refer.paper.data.db.DatabaseManager
@@ -180,8 +184,51 @@ class ReferralStore {
         assertEquals(2, board[0].standing.referrals)
         assertEquals(2, board[1].standing.bonus)
         assertEquals(0, ReferralRepository.standing(dave, "Dave").total, "a negative total reads as nothing")
+        assertEquals(-1, ReferralRepository.standing(dave, "Dave").bonus, "standing keeps the negative bonus")
         assertEquals(1, ReferralRepository.pendingCount(alice))
         assertEquals(3, ReferralRepository.countByReferrer(alice))
+    }
+
+    @Test
+    fun `addBonusAndStanding adds bonus to completed referrals and preserves parts when total is zero`() = run {
+        ReferralRepository.claim(bob, "Bob", alice)
+        ReferralRepository.claim(carol, "Carol", alice)
+        ReferralRepository.redeem(bob)
+        ReferralRepository.redeem(carol)
+
+        val plus = ReferralRepository.addBonusAndStanding(alice, "Alice", 3)
+        assertEquals(2, plus.referrals)
+        assertEquals(3, plus.bonus)
+        assertEquals(5, plus.total)
+        val board = ReferralRepository.leaderboard()
+        assertEquals(5, board.single { it.standing.uuid == alice }.standing.total)
+
+        // Taking bonus down to -5 brings total to 0 (off the leaderboard), while standing keeps both parts.
+        val zeroed = ReferralRepository.addBonusAndStanding(alice, "Alice", -5)
+        assertEquals(2, zeroed.referrals)
+        assertEquals(-2, zeroed.bonus)
+        assertEquals(0, zeroed.total)
+        assertTrue(ReferralRepository.leaderboard().none { it.standing.uuid == alice })
+
+        val stored = ReferralRepository.standing(alice, "Alice")
+        assertEquals(2, stored.referrals)
+        assertEquals(-2, stored.bonus)
+        assertEquals(0, stored.total)
+    }
+
+    @Test
+    fun `self-referral rows are never counted in standing or leaderboard`() = run {
+        DatabaseManager.dbTransaction {
+            ReferralTable.insert {
+                it[referred] = alice.toKotlinUuid()
+                it[referrer] = alice.toKotlinUuid()
+                it[created] = 1000
+                it[redeemed] = 2000
+            }
+        }
+        assertEquals(0, ReferralRepository.standing(alice, "Alice").referrals)
+        assertEquals(0, ReferralRepository.standing(alice, "Alice").total)
+        assertEquals(emptyList(), ReferralRepository.leaderboard())
     }
 
     @Test
@@ -240,5 +287,50 @@ class ReferralStore {
         assertEquals(1, ReferralRepository.pendingCount(alice))
         assertEquals(1500, ReferralRepository.addPlaytime(bob, 500), "carries on from where it was")
         assertTrue(ReferralRepository.redeem(bob))
+    }
+
+    private val utc = PeriodClock(ZoneOffset.UTC)
+    private fun at(text: String) = LocalDateTime.parse(text).toInstant(ZoneOffset.UTC).toEpochMilli()
+
+    /** [referrer] referred a new player, and it was completed at [time]; the referred player's id is returned. */
+    private suspend fun completed(referrer: UUID, time: String): UUID {
+        val referred = UUID.randomUUID()
+        ReferralRepository.claim(referred, "P" + referred.toString().take(8), referrer)
+        assertTrue(ReferralRepository.redeem(referred, at(time)))
+        return referred
+    }
+
+    @Test
+    fun `the leaderboard of a period counts the referrals completed inside it, and no bonus`() = run {
+        val now = at("2026-06-17T12:00:00")  // Wednesday of ISO week 25
+        val today = completed(alice, "2026-06-17T03:00:00")
+        completed(alice, "2026-06-15T00:00:00")  // Monday: this week
+        completed(alice, "2026-06-01T00:00:00")  // this month
+        completed(bob, "2026-06-17T04:00:00")
+        completed(bob, "2025-12-31T23:00:00")    // last year
+        completed(carol, "2026-06-14T23:59:59")  // Sunday: last week, this month
+        ReferralRepository.addBonus(alice, "Alice", 5)
+
+        suspend fun board(period: Period) = ReferralRepository.leaderboard(utc.window(period, now)).map { Triple(it.standing.name, it.standing.total, it.position) }
+        assertEquals(listOf(Triple("Alice", 1, 1), Triple("Bob", 1, 1)), board(Period.DAY))
+        assertEquals(listOf(Triple("Alice", 2, 1), Triple("Bob", 1, 2)), board(Period.WEEK))
+        assertEquals(listOf(Triple("Alice", 3, 1), Triple("Bob", 1, 2), Triple("Carol", 1, 2)), board(Period.MONTH))
+        assertEquals(listOf(Triple("Alice", 3, 1), Triple("Bob", 1, 2), Triple("Carol", 1, 2)), board(Period.YEAR))
+        assertEquals(listOf(Triple("Alice", 8, 1), Triple("Bob", 2, 2), Triple("Carol", 1, 3)), board(Period.ALL), "all of time has the bonus too")
+        assertEquals(listOf(Triple("Alice", 1, 1), Triple("Bob", 1, 1)), board(Period.ROLLING_DAY))
+        assertEquals(listOf(Triple("Alice", 3, 1), Triple("Bob", 1, 2), Triple("Carol", 1, 2)), board(Period.ROLLING_MONTH))
+
+        // A removed referral is not in any period, as it is not in the total.
+        ReferralRepository.remove(today, "Reviewer")
+        assertEquals(listOf(Triple("Bob", 1, 1)), board(Period.DAY))
+    }
+
+    @Test
+    fun `a referral completed at the edge of a period is in the period it began`() = run {
+        val now = at("2026-06-17T12:00:00")
+        completed(alice, "2026-06-17T00:00:00")  // the first moment of the day: in
+        completed(bob, "2026-06-16T23:59:59")    // the last second of yesterday: out
+        assertEquals(listOf("Alice"), ReferralRepository.leaderboard(utc.window(Period.DAY, now)).map { it.standing.name })
+        assertEquals(listOf("Alice", "Bob"), ReferralRepository.leaderboard(utc.window(Period.ROLLING_DAY, now)).map { it.standing.name })
     }
 }

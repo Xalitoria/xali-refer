@@ -28,7 +28,7 @@ time is counted by [XaliPlaytime](../playtime/README.md), which this plugin need
 |---|---|---|
 | [XaliPlaytime](../playtime/README.md) | Yes | Counts the active time that a referral needs. It enables first and hands the time over through its API. |
 | Velocity plugin (`xali-refer-<version>-velocity.jar`) | Behind Velocity | Tells the servers which address a player joined with. Without a proxy, set `proxy.enabled: false` and the server reads it itself. |
-| PlaceholderAPI | No | The `%xalirefer_...%` placeholders. |
+| PlaceholderAPI | No | The `%xrefer_...%` placeholders. |
 
 The domain has to reach the server like the main address does: a wildcard DNS record (`*.xalitoria.com`) pointing at the
 proxy (or the server) makes every `<name>.xalitoria.com` work.
@@ -114,8 +114,10 @@ names the setting.
 | `referral.reserved` | `www`, `play`, `mc` | Names that are addresses of the server, not players: `play.xalitoria.com` is no referral and says nothing. Add the ones you use. |
 | `playtime.requirement` | `2h` | Active time a referred player needs. What counts as active is set in [XaliPlaytime](../playtime/README.md#configuration). |
 | `completion.commands` | empty | Console commands run when a referral completes. `{player}`, `{player_uuid}`, `{referrer}` and `{referrer_uuid}`. |
-| `leaderboard.refresh` | `5m` | How often `/refer top` and the placeholders are brought up to date. |
+| `leaderboard.refresh` | `5m` | How often `/refer top`, `position` and the `top_*` placeholders are brought up to date. |
 | `leaderboard.per-page` | `10` | Lines per page of `/refer top` and `/refer list`. |
+| `leaderboard.time-zone` | *(empty)* | The clock the calendar periods follow, a time zone such as `Europe/Paris`. Empty is the server's own. See [Periods](#periods). |
+| `leaderboard.week-starts-on` | `monday` | The first day of a calendar week: `monday` (ISO 8601, the week number calendars show), `sunday`... |
 | `log.enabled` | `true` | Keep the address each player joins from, for [`/refer admin log`](#the-address-log-and-review). |
 | `proxy.enabled` | `true` | The address comes from the Velocity plugin. `false` reads it from the connection (no proxy). |
 | `database` | | See [Database](#database). |
@@ -154,7 +156,7 @@ a referrer by name), `referral` (one row per referred player, with the active ti
 |---|---|
 | `/refer` or `/refer info [player]` | The address, referrals, place on the leaderboard and, for yourself, how far your own referral is. |
 | `/refer ip` | The address to share. |
-| `/refer top [page]` | Who has the most referrals. |
+| `/refer top [period] [page]` | Who has the most referrals. A [period](#periods) is `day`, `week`, `month`, `year`, `rolling_day`, `rolling_week`, `rolling_month`, `rolling_year` or `all` (the default). |
 | `/refer list [page]` | Your referrals, and how far each one is. |
 | `/refer admin give\|take <player> [amount]` | Change a player's bonus referrals. |
 | `/refer admin redeem <player>` | Complete a player's referral now. |
@@ -201,13 +203,19 @@ own address is told "You can't use your own referral." once when they join the n
 
 ### Placeholders
 
-With PlaceholderAPI, `%xalirefer_...%`. They answer from memory: the leaderboard as of its last refresh and the time counted for
-players online.
+With PlaceholderAPI, `%xrefer_...%`. Everything is answered from memory, never blocking on the database:
 
-They also work for a player who is not online. `address`, `count`, `position` and the `top` ones come from the leaderboard, the
-same as for an online player. For `playtime`, `playtime_formatted`, `progress`, `referrer`, `referrer_address` and `referrer_ip` the first request reads the player's referral
-in the background and answers with nothing until it is there; it is then answered from memory, read again when it is 30 seconds
-old while it keeps being asked for, and dropped when nobody has asked for ten minutes.
+- `position`, `top_*` and the placeholders of a [period](#periods) come from the leaderboards as of their last refresh (`leaderboard.refresh`),
+  and the calendar ones start over at midnight.
+- `count`, `count_referrals` and `count_bonus` come from a per-player standing cache rather than the leaderboard: loaded on join,
+  updated immediately on local changes (`/refer admin give|take`, referral completion, remove/restore), and refreshed in the
+  background once 15 seconds old while asked for (falling back to the leaderboard snapshot or `0` while an uncached player's
+  first read is under way). This keeps bonus referrals in `count` right away and keeps `count_referrals` and `count_bonus`
+  accurate even when a negative bonus brings the total to `0`.
+- `playtime`, `playtime_formatted`, `progress`, `referrer`, `referrer_address` and `referrer_ip` are loaded on join (adding live
+  pending playtime from XaliPlaytime for online players), updated immediately on local changes, and refreshed in the background
+  once 15 seconds old while asked for. For a player who is not online, the first request answers with nothing until that first
+  read finishes. Unused offline entries are dropped after ten minutes.
 
 | Placeholder | Value |
 |---|---|
@@ -215,11 +223,27 @@ old while it keeps being asked for, and dropped when nobody has asked for ten mi
 | `referrer` | Name of the player who referred this player; empty when there is none. |
 | `referrer_address`, `referrer_ip` | The referrer's address, `<referrer>.<domain>`; empty when there is none. |
 | `count`, `count_referrals`, `count_bonus` | Total, completed referrals in it, and bonus in it. |
-| `position` | Place on the leaderboard; empty when not on it. |
-| `playtime`, `playtime_formatted` | Active seconds counted for the player's own referral, and in words, up to now. |
+| `position`, `position_<period>` | Place on the leaderboard of all time, or of a [period](#periods): `position_week`; empty when not on it. |
+| `count_<period>` | The referrals the player completed in a [period](#periods): `count_month`, `count_rolling_week`. `0` when none. A bonus is not in it. |
+| `playtime`, `playtime_formatted` | Active seconds counted for the player's own referral, and in words, up to `playtime.requirement`. |
 | `required`, `required_formatted` | Active seconds a referral needs. |
 | `progress` | Percent of the requirement done; `0` when not referred or removed, `100` when complete. |
 | `top_<n>_name`, `top_<n>_count`, `top_<n>_position` | Place `n` of the leaderboard, from 1. |
+| `top_<period>_<n>_...` | The same for a period: `top_week_1_name`, `top_rolling_month_3_count`. |
+
+#### Periods
+
+Every leaderboard is over one period of the server's clock, which is its time zone (or `leaderboard.time-zone`) and `leaderboard.week-starts-on`.
+
+| Period | Is |
+|---|---|
+| `day`, `week`, `month`, `year` | The **calendar** day, week, month and year the server is in now: the 25th week or the year 2026. They start over at midnight, on the first day of the week, on the 1st and on January 1, and a day is 23 or 25 hours long where the clocks change. |
+| `rolling_day`, `rolling_week`, `rolling_month`, `rolling_year` | The **rolling** last 24 hours, 7 days, 30 days and 365 days, ending now. |
+| `all` | Everything, bonus referrals included. |
+
+A referral counts in the period in which it was **completed**: the time is kept in the `referral` table (`redeemed`, milliseconds since the epoch)
+and a period's board counts the completed, not removed referrals whose time is inside it, so nothing is ever reset. A bonus an admin gave has
+no time, since it corrects the total, so it is only in the board of all time.
 
 ## Upgrading from the first XaliRefer
 
@@ -256,8 +280,8 @@ user $ ./gradlew :refer:paper:test :refer:common:test
 
 | Test | Shows |
 |---|---|
-| `OfflineReads` | What the placeholders keep of a player who is not online: empty until the first read, a player with no row, a read again when it is old or invalid, a read that fails, and a player who is forgotten. |
-| `ReferralStore` | The referral rules against SQLite: lock-in and switching (overwriting playtime), self-referral prevention, time added in the database, completed once, the leaderboard, removing and restoring. |
+| `OfflineReads` | What the placeholder caches keep of players: empty until the first read, a player with no row, direct writes superseding in-flight reads, invalidation and expiry, a read that fails, selective sweeping, and forgotten players. |
+| `ReferralStore` | The referral rules against SQLite: lock-in and switching (overwriting playtime), self-referral prevention, time added in the database, completed once, bonus + referral standings (including negative bonus), the leaderboard and the boards of the calendar and rolling periods (by the time a referral was completed, without bonus), removing and restoring. |
 | `AddressLog` | The address log against SQLite: one row per player and address, alts across shared addresses, IPv6 spelling. |
 | `ReferralAddress` | Reading a name out of an address, placeholder progress and referrer formatting, and the raffle. |
 | `ConfigFile` | The defaults, wrong times and the written file. |

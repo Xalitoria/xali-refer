@@ -1,3 +1,4 @@
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -83,5 +84,68 @@ class OfflineReads {
         assertNull(cache.get(alice))
         assertEquals(1, waitFor { cache.get(alice) }?.value)
         assertEquals(2, reads.get())
+    }
+
+    @Test
+    fun `put writes immediately and supersedes an in-flight background read`() {
+        val started = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val slow = OfflineCache<Long>(scope, { 60_000 }, { player, _ -> failures.add(player) }) {
+            started.complete(Unit)
+            release.await()
+            10L
+        }
+        assertNull(slow.get(alice))
+        waitFor { if (started.isCompleted) Unit else null }
+        // A local mutation writes the newer value while the background read is still in flight.
+        slow.put(alice, 42L)
+        assertEquals(42L, slow.get(alice)?.value)
+        release.complete(Unit)
+        Thread.sleep(30)
+        assertEquals(42L, slow.peek(alice)?.value)
+    }
+
+    @Test
+    fun `invalidating during an in-flight read discards the stale result and reloads`() {
+        val firstStarted = CompletableDeferred<Unit>()
+        val releaseFirst = CompletableDeferred<Unit>()
+        val attempt = AtomicInteger()
+        var age = 60_000L
+        val slow = OfflineCache<Long>(scope, { age }, { player, _ -> failures.add(player) }) {
+            val n = attempt.incrementAndGet()
+            if (n == 1) {
+                firstStarted.complete(Unit)
+                releaseFirst.await()
+                1L
+            } else {
+                2L
+            }
+        }
+        slow.put(alice, 0L)
+        age = 0L
+        Thread.sleep(5)
+        // Triggers refresh #1 in the background.
+        assertEquals(0L, slow.get(alice)?.value)
+        waitFor { if (firstStarted.isCompleted) Unit else null }
+        age = 60_000L
+        // Invalidate while refresh #1 is still in flight.
+        slow.invalidate(alice)
+        releaseFirst.complete(Unit)
+        // Refresh #1's stale result (1L) must be discarded and at stays 0, so the next get triggers refresh #2 (2L).
+        assertEquals(2L, waitFor { slow.get(alice)?.takeIf { it.value == 2L } }?.value)
+        assertEquals(2, attempt.get())
+    }
+
+    @Test
+    fun `sweep drops idle entries unless kept`() {
+        val bob = UUID.randomUUID()
+        cache.put(alice, 1L)
+        cache.put(bob, 2L)
+        val stale = System.currentTimeMillis() - (OfflineCache.IDLE_MINUTES + 1) * 60_000
+        cache.peek(alice)!!.asked = stale
+        cache.peek(bob)!!.asked = stale
+        cache.sweep(keep = { it == alice })
+        assertEquals(1L, cache.peek(alice)?.value)
+        assertNull(cache.peek(bob))
     }
 }

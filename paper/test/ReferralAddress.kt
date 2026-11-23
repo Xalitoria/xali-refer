@@ -50,27 +50,35 @@ class ReferralAddress {
     }
 
     @Test
-    fun `placeholders report 0 percent without a referral, 100 when complete, and the referrer address`() {
+    fun `placeholders report 0 percent without a referral, 100 when complete, cap playtime at requirement, and format referrer address`() {
         val twoHours = 7_200_000L
         assertEquals("", ReferralService.Progress.Unknown.percent(twoHours))
-        assertNull(ReferralService.Progress.Unknown.seconds())
+        assertNull(ReferralService.Progress.Unknown.seconds(twoHours))
         assertEquals("", ReferralService.Progress.Unknown.referrerAddress("rosaic.net"))
 
         assertEquals("0", ReferralService.Progress.None.percent(twoHours))
-        assertEquals(0L, ReferralService.Progress.None.seconds())
+        assertEquals(0L, ReferralService.Progress.None.seconds(twoHours))
         assertNull(ReferralService.Progress.None.referrerName())
         assertEquals("", ReferralService.Progress.None.referrerAddress("rosaic.net"))
 
         val open = ReferralService.Progress.Open(3_600_000L, "Alice")
         assertEquals("50", open.percent(twoHours))
-        assertEquals(3600L, open.seconds())
+        assertEquals(3600L, open.seconds(twoHours))
         assertEquals("Alice", open.referrerName())
         assertEquals("Alice.rosaic.net", open.referrerAddress("rosaic.net"))
 
+        val openOver = ReferralService.Progress.Open(7_313_000L, "Alice")
+        assertEquals("100", openOver.percent(twoHours))
+        assertEquals(7200L, openOver.seconds(twoHours))
+
         val done = ReferralService.Progress.Done(7_200_000L, "Alice")
         assertEquals("100", done.percent(twoHours))
-        assertEquals(7200L, done.seconds())
+        assertEquals(7200L, done.seconds(twoHours))
         assertEquals("Alice", done.referrerName())
         assertEquals("Alice.rosaic.net", done.referrerAddress("rosaic.net"))
+
+        val doneOver = ReferralService.Progress.Done(7_313_000L, "Alice")
+        assertEquals("100", doneOver.percent(twoHours))
+        assertEquals(7200L, doneOver.seconds(twoHours))
     }
 }

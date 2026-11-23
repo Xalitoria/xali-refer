@@ -7,7 +7,8 @@ import org.jetbrains.exposed.v1.core.Table
 /**
  * One row per referred player, which is what makes a player referable once: the row is the claim. [playtime] is the
  * active time in milliseconds, added to by whichever server the player is on; the referral is complete once [redeemed]
- * has a time. A referrer's rows are found through the index on [referrer].
+ * has a time ([redeemed], milliseconds since the epoch: when it was completed, which is what the leaderboards of a period count). A
+ * referrer's rows are found through the index on [referrer].
  */
 object ReferralTable : Table(DatabaseManager.tableName("referral")) {
     val referred = reference("referred", PlayerTable.uuid, onDelete = ReferenceOption.CASCADE)
@@ -27,4 +28,9 @@ object ReferralTable : Table(DatabaseManager.tableName("referral")) {
     val announced = bool("announced").default(false)
 
     override val primaryKey = PrimaryKey(referred)
+
+    init {
+        // The leaderboards of a day, week, month and year count the referrals completed in them.
+        index(false, redeemed)
+    }
 }

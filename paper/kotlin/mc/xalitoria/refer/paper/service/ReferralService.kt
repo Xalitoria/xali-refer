@@ -5,6 +5,7 @@ import com.xalitoria.util.message.fail
 import com.xalitoria.util.message.send
 import com.xalitoria.util.time.Period
 import com.xalitoria.util.time.Snapshot
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -252,20 +253,34 @@ class ReferralService(private val plugin: XaliRefer) {
             }
             if (total == null) {
                 // There is no open referral: none, completed from another server, or removed.
-                if (referrals.peek(player)?.value?.referral?.let { !it.isRemoved && !it.isSelf } == true) {
-                    referrals.put(player, ReferralRepository.info(player))
-                }
+                if (referrals.peek(player)?.value?.referral?.let { !it.isRemoved && !it.isSelf } == true) refreshReferral(player)
                 return
             }
             val current = referrals.peek(player)?.value
             if (current != null && !current.referral.isRedeemed && !current.referral.isRemoved && !current.referral.isSelf) {
                 referrals.put(player, current.copy(referral = current.referral.copy(playtimeMillis = total)))
             } else {
-                referrals.put(player, ReferralRepository.info(player))
+                refreshReferral(player)
             }
+            // The time is saved whether or not the cache could be read again, so completion is judged either way.
             if (total >= required) completed = completeLocked(player)
         }
         if (completed) refreshBoard()
+    }
+
+    /**
+     * Reads the referral of [uuid] again into the cache. A read that fails is logged and leaves the entry to be read on the next
+     * request (the playtime that [credit] saved must not be lost to it), and does not stop what the caller goes on to do.
+     */
+    private suspend fun refreshReferral(uuid: UUID) {
+        try {
+            referrals.put(uuid, ReferralRepository.info(uuid))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            plugin.logger.fail("Failed to read the referral of $uuid", e)
+            referrals.invalidate(uuid)
+        }
     }
 
     /**

@@ -6,6 +6,8 @@ import com.mojang.brigadier.arguments.StringArgumentType
 import com.mojang.brigadier.builder.LiteralArgumentBuilder
 import com.mojang.brigadier.builder.RequiredArgumentBuilder
 import com.mojang.brigadier.context.CommandContext
+import com.xalitoria.util.bukkit.visiblePlayerNames
+import com.xalitoria.util.bukkit.visiblePlayers
 import com.xalitoria.util.message.fail
 import com.xalitoria.util.message.pass
 import com.xalitoria.util.message.send
@@ -133,8 +135,9 @@ class ReferCommand(private val plugin: XaliRefer) {
         )
         .then(Commands.literal("ip")
             .then(Commands.argument("address", StringArgumentType.string())
-                .suggests { _, builder ->
-                    plugin.server.onlinePlayers.mapNotNull { service.addressOf(it) }.filter { it.startsWith(builder.remaining) }.forEach(builder::suggest)
+                .suggests { ctx, builder ->
+                    plugin.server.visiblePlayers(ctx.source.sender)
+                        .mapNotNull { service.addressOf(it) }.filter { it.startsWith(builder.remaining) }.forEach(builder::suggest)
                     builder.buildFuture()
                 }
                 .executes { run(it) { sender -> logAddress(sender, it.getArgument("address", String::class.java), 1) } }
@@ -145,8 +148,9 @@ class ReferCommand(private val plugin: XaliRefer) {
     // --- Arguments ------------------------------------------------------------------------------------------
 
     private fun playerArgument(): RequiredArgumentBuilder<CommandSourceStack, String> =
-        Commands.argument("player", StringArgumentType.word()).suggests { _, builder ->
-            plugin.server.onlinePlayers.map { it.name }.filter { it.startsWith(builder.remaining, ignoreCase = true) }.forEach(builder::suggest)
+        Commands.argument("player", StringArgumentType.word()).suggests { ctx, builder ->
+            plugin.server.visiblePlayerNames(ctx.source.sender)
+                .filter { it.startsWith(builder.remaining, ignoreCase = true) }.forEach(builder::suggest)
             builder.buildFuture()
         }
 

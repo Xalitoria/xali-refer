@@ -28,7 +28,7 @@ paper {
     main = "mc.xalitoria.refer.paper.XaliRefer"
     prefix = "XaliRefer"
     author = "audizian"
-    website = "https://xalitoria.com"
+    website = "https://github.com/Xalitoria/xali-refer"
     description = "Join with a player's referral address and earn points for them while you play."
     apiVersion = "26.2"
     load = Load.POSTWORLD
@@ -46,7 +46,7 @@ velocity {
     id = "xalirefer"
     main = "mc.xalitoria.refer.velocity.XaliRefer"
     author = "audizian"
-    url = "https://xalitoria.com"
+    url = "https://github.com/Xalitoria/xali-refer"
     description = "Tells the servers which address a player joined with, so they can credit the referral."
     relocateSources = true
 }

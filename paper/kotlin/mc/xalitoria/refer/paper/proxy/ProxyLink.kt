@@ -1,16 +1,12 @@
 package mc.xalitoria.refer.paper.proxy
 
-import com.charleskorn.kaml.Yaml
-import com.charleskorn.kaml.YamlConfiguration
 import com.xalitoria.refer.protocol.Protocol
 import com.xalitoria.util.message.fail
 import kotlinx.coroutines.launch
-import kotlinx.serialization.Serializable
 import mc.xalitoria.refer.paper.XaliRefer
 import mc.xalitoria.refer.paper.XaliRefer.Companion.debug
 import org.bukkit.entity.Player
 import org.bukkit.plugin.messaging.PluginMessageListener
-import kotlin.io.path.readText
 
 /**
  * This server's end of the proxy relay (the Velocity plugin): the proxy tells the server which address a player joined
@@ -45,30 +41,6 @@ class ProxyLink(private val plugin: XaliRefer, private val secret: String) : Plu
             } catch (e: Exception) {
                 plugin.logger.fail("Failed to handle the referral of ${player.name}", e)
             }
-        }
-    }
-
-    companion object {
-        /**
-         * Velocity's forwarding secret from Paper's own `config/paper-global.yml`, the one it shares with the proxy;
-         * empty unless Velocity forwarding is enabled. Paper only reads it at startup, so this does too.
-         */
-        fun readSecret(plugin: XaliRefer): String = try {
-            Yaml(configuration = YamlConfiguration(strictMode = false))
-                .decodeFromString(PaperGlobal.serializer(), plugin.server.pluginsFolder.toPath().resolveSibling("config/paper-global.yml").readText())
-                .proxies.velocity.takeIf { it.enabled }?.secret.orEmpty()
-        } catch (e: Exception) {
-            debug("Could not read the Velocity secret from paper-global.yml: {0}", e)
-            ""
-        }
-
-        @Serializable
-        private class PaperGlobal(val proxies: Proxies = Proxies()) {
-            @Serializable
-            class Proxies(val velocity: Velocity = Velocity())
-
-            @Serializable
-            class Velocity(val enabled: Boolean = false, val secret: String = "")
         }
     }
 }

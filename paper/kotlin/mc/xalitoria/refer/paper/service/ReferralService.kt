@@ -1,6 +1,7 @@
 package mc.xalitoria.refer.paper.service
 
 import com.xalitoria.util.bukkit.runConsoleCommand
+import com.xalitoria.util.cache.OfflineCache
 import com.xalitoria.util.message.fail
 import com.xalitoria.util.message.send
 import com.xalitoria.util.time.Period
@@ -18,9 +19,9 @@ import mc.xalitoria.refer.paper.data.db.repository.IpRepository
 import mc.xalitoria.refer.paper.data.db.repository.PlayerRepository
 import mc.xalitoria.refer.paper.data.db.repository.ReferralRepository
 import mc.xalitoria.refer.paper.data.model.Profile
+import mc.xalitoria.refer.paper.data.model.Ranked
 import mc.xalitoria.refer.paper.data.model.Referral
 import mc.xalitoria.refer.paper.data.model.ReferralInfo
-import mc.xalitoria.refer.paper.data.model.Ranked
 import mc.xalitoria.refer.paper.data.model.Standing
 import net.xalitoria.playtime.PlaytimeListener
 import org.bukkit.entity.Player
@@ -48,7 +49,7 @@ class ReferralService(private val plugin: XaliRefer) {
      * Each player's own referral (open, completed, or none), kept in memory for the placeholders; loaded on join, updated
      * immediately on local changes, and refreshed in the background after [CACHE_MAX_AGE_MILLIS] while asked for.
      */
-    private val referrals = OfflineCache(plugin.scope, { CACHE_MAX_AGE_MILLIS }, { player, e -> plugin.logger.warning("Could not read the referral of $player: ${e.message}") }) {
+    private val referrals = OfflineCache<UUID, _>(plugin.scope, { CACHE_MAX_AGE_MILLIS }, { player, e -> plugin.logger.warning("Could not read the referral of $player: ${e.message}") }) {
         ReferralRepository.info(it)
     }
 
@@ -58,7 +59,7 @@ class ReferralService(private val plugin: XaliRefer) {
      * while asked for. Separate from the boards so bonuses and completions show immediately and zero/negative totals still keep
      * their referral and bonus parts.
      */
-    private val standings = OfflineCache(plugin.scope, { CACHE_MAX_AGE_MILLIS }, { player, e -> plugin.logger.warning("Could not read the standing of $player: ${e.message}") }) {
+    private val standings = OfflineCache<UUID, _>(plugin.scope, { CACHE_MAX_AGE_MILLIS }, { player, e -> plugin.logger.warning("Could not read the standing of $player: ${e.message}") }) {
         ReferralRepository.standing(it, "")
     }
 

@@ -1,6 +1,7 @@
 package mc.xalitoria.refer.paper
 
 import com.xalitoria.util.bukkit.coroutineScope
+import com.xalitoria.util.bukkit.forwardingSecret
 import com.xalitoria.util.bukkit.register
 import com.xalitoria.util.config.YamlFile
 import com.xalitoria.util.message.*
@@ -16,9 +17,9 @@ import mc.xalitoria.refer.paper.external.ReferExpansion
 import mc.xalitoria.refer.paper.listener.PlayerListener
 import mc.xalitoria.refer.paper.proxy.ProxyLink
 import mc.xalitoria.refer.paper.service.ReferralService
+import net.xalitoria.playtime.XaliPlaytimeApi
 import org.bukkit.permissions.Permission
 import org.bukkit.permissions.PermissionDefault
-import net.xalitoria.playtime.XaliPlaytimeApi
 import org.bukkit.plugin.java.JavaPlugin
 
 class XaliRefer : JavaPlugin() {
@@ -82,7 +83,7 @@ class XaliRefer : JavaPlugin() {
         pm.registerEvents(PlayerListener(this), this)
 
         if (config.data.proxy.enabled) {
-            val secret = ProxyLink.readSecret(this)
+            val secret = forwardingSecret { debug("Could not read the Velocity secret from paper-global.yml: {0}", it) }
             if (secret.isNotEmpty()) {
                 link = ProxyLink(this, secret).also { it.start() }
                 logger.info("Velocity forwarding found: referral addresses are read from the proxy plugin")

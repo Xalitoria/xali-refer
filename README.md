@@ -280,7 +280,6 @@ user $ ./gradlew :refer:paper:test :refer:common:test
 
 | Test | Shows |
 |---|---|
-| `OfflineReads` | What the placeholder caches keep of players: empty until the first read, a player with no row, direct writes superseding in-flight reads, invalidation and expiry, a read that fails, selective sweeping, and forgotten players. |
 | `ReferralStore` | The referral rules against SQLite: lock-in and switching (overwriting playtime), self-referral prevention, time added in the database, completed once, bonus + referral standings (including negative bonus), the leaderboard and the boards of the calendar and rolling periods (by the time a referral was completed, without bonus), removing and restoring. |
 | `AddressLog` | The address log against SQLite: one row per player and address, alts across shared addresses, IPv6 spelling. |
 | `ReferralAddress` | Reading a name out of an address, placeholder progress and referrer formatting, and the raffle. |

@@ -1,6 +1,6 @@
 package com.xalitoria.refer.protocol
 
-import com.xalitoria.link.SignedFrames
+import com.xalitoria.util.link.SignedFrames
 import java.util.UUID
 
 /**

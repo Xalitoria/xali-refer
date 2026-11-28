@@ -34,4 +34,12 @@ class ProtocolSigning {
         val forged = ByteArray(32) + "audizian.xalitoria.com".toByteArray()
         assertNull(Protocol.open("secret", forged))
     }
+
+    @Test
+    fun `a copy that was kept is refused once its minute is over`() {
+        val frame = Protocol.seal("secret", Joined(player, "audizian.xalitoria.com"), now = 1_000_000)
+        assertNotNull(Protocol.open("secret", frame, now = 1_000_000 + 60_000))
+        assertNull(Protocol.open("secret", frame, now = 1_000_000 + 60_001))
+        assertNull(Protocol.open("secret", frame, now = 1_000_000 - 60_001))
+    }
 }

@@ -9,6 +9,7 @@ plugins {
 dependencies {
     implementation(sibling("common"))
     api("org.jetbrains.kotlin:kotlin-stdlib:${libs.versions.kotlin.get()}")
+    api(libs.xalicraft.link)
     compileOnly(libs.velocity.api)
 }
 

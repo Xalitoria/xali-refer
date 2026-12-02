@@ -99,6 +99,10 @@ player will have: time that XaliPlaytime later finds to come from a machine is t
 | `plugins/XaliRefer/language/<language>.yml` | Every message, written with the defaults on the first start. |
 | `plugins/XaliRefer/xalirefer.db` | The data, with `database.type: sqlite`. |
 
+A YAML file the plugin writes (the configuration, the language) is written with its defaults when it is missing and
+**never rewritten after**, so your comments and layout stay. A setting or message that a later version adds takes its default
+until you add it yourself; to get a fresh file with everything in it, rename yours and reload.
+
 Times are written like `30s`, `5m`, `2h`, `1d` or `1h 30m`. A wrong value stops the plugin from loading, or from reloading, and
 names the setting.
 

@@ -10,10 +10,12 @@ import com.velocitypowered.api.proxy.messages.MinecraftChannelIdentifier
 import com.velocitypowered.api.proxy.server.RegisteredServer
 import com.xalitoria.refer.protocol.Protocol
 import mc.xalitoria.refer.velocity.XaliRefer
+import org.slf4j.Logger
 import org.slf4j.LoggerFactory
 import java.lang.reflect.Proxy
 import java.net.InetSocketAddress
 import java.nio.file.Files
+import java.nio.file.Path
 import java.util.Optional
 import java.util.UUID
 import kotlin.io.path.createDirectories
@@ -113,5 +115,16 @@ class ProxyRelayTest {
         } finally {
             root.toFile().deleteRecursively()
         }
+    }
+
+    @Test
+    fun `exposes four-argument JVM constructor expected by VelocityLoader`() {
+        val ctor = XaliRefer::class.java.getConstructor(
+            ProxyServer::class.java,
+            Logger::class.java,
+            Path::class.java,
+            Any::class.java,
+        )
+        assertNotNull(ctor)
     }
 }

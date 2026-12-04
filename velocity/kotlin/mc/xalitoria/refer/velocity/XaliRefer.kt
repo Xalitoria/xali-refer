@@ -19,7 +19,7 @@ import kotlin.io.path.createDirectories
  *
  * It tells a server once per visit to the network, not each time the player changes server.
  */
-class XaliRefer(
+class XaliRefer @JvmOverloads constructor(
     private val proxy: ProxyServer,
     private val logger: Logger,
     private val dataDirectory: Path,

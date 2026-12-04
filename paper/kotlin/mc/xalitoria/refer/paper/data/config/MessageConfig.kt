@@ -1,7 +1,7 @@
 package mc.xalitoria.refer.paper.data.config
 
 import com.charleskorn.kaml.YamlComment
-import com.xalitoria.util.message.Pager
+import com.xalitoria.util.message.PageMeta
 import com.xalitoria.util.message.SafeFiller
 import com.xalitoria.util.message.TimeWords
 import com.xalitoria.util.serial.message.State
@@ -49,26 +49,6 @@ data class MessageConfig(
     @YamlComment("Duration unit words such as \"1 hour, 5 minutes\" and the separator between parts.")
     val words: TimeWords = TimeWords(separator = ", "),
 ) {
-    /** Pagination metadata passed into headers so both in-memory [Pager] and SQL-paged views expose identical placeholders. */
-    data class PageMeta(
-        val currentPage: Int,
-        val lastPage: Int,
-        val perPage: Int,
-        val elements: Long,
-    ) {
-        val previousPage: Int get() = (currentPage - 1).coerceAtLeast(1)
-        val nextPage: Int get() = (currentPage + 1).coerceAtMost(lastPage)
-
-        companion object {
-            fun of(pager: Pager<*>, page: Int = pager.currentPage): PageMeta = PageMeta(
-                currentPage = page.coerceIn(1, pager.totalPages),
-                lastPage = pager.totalPages,
-                perPage = pager.perPage,
-                elements = pager.elements.size.toLong(),
-            )
-        }
-    }
-
     @Serializable
     data class Commands(
         @SerialName("no-permission")
@@ -238,7 +218,7 @@ data class MessageConfig(
         val footer: String = "",
     ) {
         fun header(filler: SafeFiller, page: PageMeta, periodText: String, command: String): String =
-            fillPage(filler, header, page, command, rawKeys = setOf("period"), "period" to periodText)
+            filler.fillPageExcept(header, setOf("period"), page, command, "period" to periodText)
 
         fun entry(filler: SafeFiller, position: Int, player: String, count: Int, referrals: Int, bonus: Int): String =
             filler.fill(entry, "position" to position, "player" to player, "count" to count, "referrals" to referrals, "bonus" to bonus)
@@ -262,7 +242,7 @@ data class MessageConfig(
         val footer: String = "",
     ) {
         fun header(filler: SafeFiller, player: String, page: PageMeta, command: String): String =
-            fillPage(filler, header, page, command, emptySet(), "player" to player)
+            filler.fillPage(header, page, command, "player" to player)
 
         fun entry(filler: SafeFiller, player: String, status: String): String =
             filler.fillExcept(entry, rawKeys = setOf("status"), "player" to player, "status" to status)
@@ -323,10 +303,10 @@ data class MessageConfig(
         @YamlComment("Optional bottom line (leave empty \"\" to omit).")
         val footer: String = "",
     ) {
-        fun header(filler: SafeFiller, page: PageMeta, command: String): String = fillPage(filler, header, page, command)
-        fun allHeader(filler: SafeFiller, page: PageMeta, command: String): String = fillPage(filler, allHeader, page, command)
+        fun header(filler: SafeFiller, page: PageMeta, command: String): String = filler.fillPage(header, page, command)
+        fun allHeader(filler: SafeFiller, page: PageMeta, command: String): String = filler.fillPage(allHeader, page, command)
         fun byHeader(filler: SafeFiller, referrer: String, page: PageMeta, command: String): String =
-            fillPage(filler, byHeader, page, command, emptySet(), "referrer" to referrer)
+            filler.fillPage(byHeader, page, command, "referrer" to referrer)
         fun entryOpen(filler: SafeFiller, player: String, referrer: String, done: String, required: String, percent: Int): String =
             filler.fill(entryOpen, "player" to player, "referrer" to referrer, "done" to done, "required" to required, "percent" to percent)
         fun entryDone(filler: SafeFiller, player: String, referrer: String): String =
@@ -345,7 +325,7 @@ data class MessageConfig(
         @YamlComment("Optional bottom line (leave empty \"\" to omit).")
         val footer: String = "",
     ) {
-        fun header(filler: SafeFiller, page: PageMeta, command: String): String = fillPage(filler, header, page, command)
+        fun header(filler: SafeFiller, page: PageMeta, command: String): String = filler.fillPage(header, page, command)
         fun entry(filler: SafeFiller, player: String, referrer: String, done: String, required: String, percent: Int): String =
             filler.fill(entry, "player" to player, "referrer" to referrer, "done" to done, "required" to required, "percent" to percent)
     }
@@ -505,11 +485,11 @@ data class MessageConfig(
         val footer: String = "",
     ) {
         fun playerHeader(filler: SafeFiller, player: String, page: PageMeta, command: String): String =
-            fillPage(filler, playerHeader, page, command, emptySet(), "player" to player)
+            filler.fillPage(playerHeader, page, command, "player" to player)
         fun ipHeader(filler: SafeFiller, address: String, page: PageMeta, command: String): String =
-            fillPage(filler, ipHeader, page, command, emptySet(), "address" to address)
+            filler.fillPage(ipHeader, page, command, "address" to address)
         fun altsHeader(filler: SafeFiller, player: String, page: PageMeta, command: String): String =
-            fillPage(filler, altsHeader, page, command, emptySet(), "player" to player)
+            filler.fillPage(altsHeader, page, command, "player" to player)
         fun playerEntry(filler: SafeFiller, address: String, first: String, last: String): String =
             filler.fill(playerEntry, "address" to address, "first" to first, "last" to last)
         fun accountEntry(filler: SafeFiller, player: String, last: String, status: String): String =
@@ -529,31 +509,5 @@ data class MessageConfig(
         fun alreadyRemoved(filler: SafeFiller, player: String): String = filler.fill(alreadyRemoved, "player" to player)
         fun notRemoved(filler: SafeFiller, player: String): String = filler.fill(notRemoved, "player" to player)
         fun badAddress(filler: SafeFiller, address: String): String = filler.fill(badAddress, "address" to address)
-    }
-
-    companion object {
-        private fun fillPage(
-            filler: SafeFiller,
-            template: String,
-            page: PageMeta,
-            command: String,
-            rawKeys: Set<String> = emptySet(),
-            vararg extra: Pair<String, Any?>,
-        ): String {
-            // Strip single quotes and newlines from command so it can never break out of <click:run_command:'/{command} {next_page}'>.
-            val safeCommand = command.replace("'", "").replace("\n", "").replace("\r", "")
-            val values = arrayOf<Pair<String, Any?>>(
-                "previous_page" to page.previousPage,
-                "current_page" to page.currentPage,
-                "next_page" to page.nextPage,
-                "last_page" to page.lastPage,
-                "per_page" to page.perPage,
-                "elements" to page.elements,
-                "command" to safeCommand,
-                *extra,
-            )
-            return if (rawKeys.isEmpty()) filler.fill(template, *values)
-            else filler.fillExcept(template, rawKeys = rawKeys, *values)
-        }
     }
 }

@@ -1,4 +1,5 @@
 import com.xalitoria.util.config.DatabaseType
+import com.xalitoria.util.message.PageMeta
 import com.xalitoria.util.config.YamlFile
 import com.xalitoria.util.config.databaseType
 import com.xalitoria.util.message.SafeFiller
@@ -92,7 +93,7 @@ class ConfigFile {
               header: "<click:run_command:'/{command} {previous_page}'>&c<<</click> &7{current_page}/{last_page} <click:run_command:'/{command} {next_page}'>&a>></click>"
         """.trimIndent()
         val custom = MainConfig.YAML.decodeFromString(MessageConfig.serializer(), topYaml)
-        val rendered = custom.top.header(filler, MessageConfig.PageMeta(2, 5, 10, 42), "this week", "xalirefer top week")
+        val rendered = custom.top.header(filler, PageMeta(2, 5, 10, 42), "this week", "xalirefer top week")
         val comp = rendered.toComponent()
         val clicks = collectClicks(comp)
         assertTrue(ClickEvent.runCommand("/xalirefer top week 1") in clicks, clicks.toString())

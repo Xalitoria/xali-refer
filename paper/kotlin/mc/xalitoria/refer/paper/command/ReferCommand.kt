@@ -1,5 +1,6 @@
 package mc.xalitoria.refer.paper.command
 
+import com.xalitoria.util.message.PageMeta
 import com.mojang.brigadier.Command
 import com.mojang.brigadier.arguments.IntegerArgumentType
 import com.mojang.brigadier.arguments.StringArgumentType
@@ -38,7 +39,6 @@ import org.bukkit.entity.Player
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
-import kotlin.math.max
 
 /**
  * `/xalirefer`, also `/refer`: what a player sees of their referrals, and the admin commands. Everything that reads the
@@ -327,7 +327,7 @@ class ReferCommand(private val runtime: ReferRuntime) {
         val pager = Pager(runtime.config.data.leaderboard.perPage, page, *board.toTypedArray())
         val shown = page.coerceIn(1, pager.totalPages)
         val f = filler
-        val meta = MessageConfig.PageMeta.of(pager, shown)
+        val meta = PageMeta.of(pager, shown)
         val command = "$label top ${period.key}"
         sender send msg.top.header(f, meta, msg.periods.of(period), command)
         if (board.isEmpty()) sender send msg.top.empty
@@ -344,16 +344,14 @@ class ReferCommand(private val runtime: ReferRuntime) {
     private suspend fun sendList(sender: CommandSender, profile: Profile, page: Int, admin: Boolean) {
         val perPage = runtime.config.data.leaderboard.perPage
         val count = ReferralRepository.countByReferrer(profile.uuid)
-        val pages = pagesOf(count, perPage)
-        val shown = page.coerceIn(1, pages)
+        val meta = PageMeta.of(count, page, perPage)
         val requiredMs = service.required.coerceAtLeast(1L)
         val required = runtime.config.data.playtime.requirement().inWholeSeconds
         val f = filler
-        val meta = MessageConfig.PageMeta(shown, pages, perPage, count)
         val command = if (admin) "$label admin list ${profile.name}" else "$label list"
         sender send msg.list.header(f, profile.name, meta, command)
         if (count == 0L) sender send msg.list.empty
-        for (entry in ReferralRepository.byReferrer(profile.uuid, (shown - 1L) * perPage, perPage)) {
+        for (entry in ReferralRepository.byReferrer(profile.uuid, meta.offset, perPage)) {
             val referral = entry.referral
             val status = if (referral.isRemoved) msg.list.removed else if (referral.isRedeemed) msg.list.done else {
                 val millis = service.progress(referral)
@@ -373,7 +371,7 @@ class ReferCommand(private val runtime: ReferRuntime) {
         val pager = Pager(runtime.config.data.leaderboard.perPage, page, *entries.toTypedArray())
         val shown = page.coerceIn(1, pager.totalPages)
         val f = filler
-        val meta = MessageConfig.PageMeta.of(pager, shown)
+        val meta = PageMeta.of(pager, shown)
         val header = when {
             filterProfile != null -> msg.online.byHeader(f, filterProfile.name, meta, "$label admin online by ${filterProfile.name}")
             includeAll -> msg.online.allHeader(f, meta, "$label admin online all")
@@ -410,17 +408,15 @@ class ReferCommand(private val runtime: ReferRuntime) {
     private fun pending(sender: CommandSender, page: Int) = async(sender) {
         val perPage = runtime.config.data.leaderboard.perPage
         val total = ReferralRepository.countPending()
-        val pages = pagesOf(total, perPage)
-        val shown = page.coerceIn(1, pages)
+        val meta = PageMeta.of(total, page, perPage)
         val f = filler
-        val meta = MessageConfig.PageMeta(shown, pages, perPage, total)
         sender send msg.pending.header(f, meta, "$label admin pending")
         if (total == 0L) {
             sender send msg.pending.empty
         } else {
             val requiredMs = service.required.coerceAtLeast(1L)
             val requiredSec = runtime.config.data.playtime.requirement().inWholeSeconds
-            for (entry in ReferralRepository.pending((shown - 1L) * perPage, perPage)) {
+            for (entry in ReferralRepository.pending(meta.offset, perPage)) {
                 val millis = service.progress(entry.referral)
                 val percent = ((millis * 100) / requiredMs).toInt().coerceIn(0, 100)
                 sender send msg.pending.entry(
@@ -546,17 +542,14 @@ class ReferCommand(private val runtime: ReferRuntime) {
 
     // --- The address log -------------------------------------------------------------------------------------
 
-    private fun pagesOf(count: Long, perPage: Int) = max(1, ((count + perPage - 1) / perPage).toInt())
 
     private fun logPlayer(sender: CommandSender, name: String, page: Int) = async(sender) {
         val profile = find(sender, name) ?: return@async
         val perPage = runtime.config.data.leaderboard.perPage
         val total = IpRepository.countByPlayer(profile.uuid)
-        val pages = pagesOf(total, perPage)
-        val shown = page.coerceIn(1, pages)
-        val sightings = IpRepository.byPlayer(profile.uuid, (shown - 1L) * perPage, perPage)
+        val meta = PageMeta.of(total, page, perPage)
+        val sightings = IpRepository.byPlayer(profile.uuid, meta.offset, perPage)
         val f = filler
-        val meta = MessageConfig.PageMeta(shown, pages, perPage, total)
         sender send msg.log.playerHeader(f, profile.name, meta, "$label admin log player ${profile.name}")
         sender send msg.log.referral(f, status(ReferralRepository.get(profile.uuid)))
         if (sightings.isEmpty()) sender send msg.log.empty
@@ -574,10 +567,8 @@ class ReferCommand(private val runtime: ReferRuntime) {
         }
         val perPage = runtime.config.data.leaderboard.perPage
         val total = IpRepository.countByAddress(address)
-        val pages = pagesOf(total, perPage)
-        val shown = page.coerceIn(1, pages)
-        val accounts = IpRepository.byAddress(address, (shown - 1L) * perPage, perPage)
-        val meta = MessageConfig.PageMeta(shown, pages, perPage, total)
+        val meta = PageMeta.of(total, page, perPage)
+        val accounts = IpRepository.byAddress(address, meta.offset, perPage)
         val quoted = if (':' in address) "\"$address\"" else address
         sender send msg.log.ipHeader(f, address, meta, "$label admin log ip $quoted")
         if (accounts.isEmpty()) sender send msg.log.empty
@@ -591,7 +582,7 @@ class ReferCommand(private val runtime: ReferRuntime) {
         val pager = Pager(runtime.config.data.leaderboard.perPage, page, *alts.toTypedArray())
         val shown = page.coerceIn(1, pager.totalPages)
         val f = filler
-        val meta = MessageConfig.PageMeta.of(pager, shown)
+        val meta = PageMeta.of(pager, shown)
         sender send msg.log.altsHeader(f, profile.name, meta, "$label admin log alts ${profile.name}")
         if (alts.isEmpty()) sender send msg.log.empty
         pager.getPage(shown).forEach {

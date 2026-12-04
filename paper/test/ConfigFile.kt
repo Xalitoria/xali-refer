@@ -1,15 +1,21 @@
-import com.xalitoria.util.message.TimeWords
 import com.xalitoria.util.config.DatabaseType
 import com.xalitoria.util.config.YamlFile
 import com.xalitoria.util.config.databaseType
+import com.xalitoria.util.message.SafeFiller
+import com.xalitoria.util.message.TimeWords
+import com.xalitoria.util.message.toComponent
 import kotlinx.serialization.descriptors.SerialDescriptor
 import kotlinx.serialization.descriptors.StructureKind
 import mc.xalitoria.refer.paper.data.config.MainConfig
 import mc.xalitoria.refer.paper.data.config.MessageConfig
+import net.kyori.adventure.text.Component
+import net.kyori.adventure.text.event.ClickEvent
 import java.nio.file.Files
+import java.util.Locale
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class ConfigFile {
@@ -54,25 +60,52 @@ class ConfigFile {
     }
 
     @Test
-    fun `a file is written with the defaults and read back`() {
+    fun `a file is written with the defaults and read back without line-wrap backslashes`() {
         val dir = Files.createTempDirectory("xalirefer-config")
-        val file = YamlFile(dir.resolve("config.yml"), MainConfig.serializer(), ::MainConfig)
+        val file = YamlFile(dir.resolve("config.yml"), MainConfig.serializer(), ::MainConfig, MainConfig.YAML)
         file.load()
         val text = Files.readString(dir.resolve("config.yml"))
         assertTrue("table-prefix: \"xalirefer_\"" in text || "table-prefix: xalirefer_" in text, text)
         assertTrue("requirement" in text, text)
         assertTrue("lock-in: true" in text, text)
+        assertFalse("\\\n" in text, "config.yml must not wrap lines with trailing backslashes:\n$text")
 
         Files.writeString(dir.resolve("config.yml"), text.replace("requirement: \"2h\"", "requirement: \"3h\"").replace("requirement: 2h", "requirement: 3h"))
-        val again = YamlFile(dir.resolve("config.yml"), MainConfig.serializer(), ::MainConfig)
+        val again = YamlFile(dir.resolve("config.yml"), MainConfig.serializer(), ::MainConfig, MainConfig.YAML)
         again.load()
         assertEquals(10_800, again.data.playtime.requirement().inWholeSeconds)
 
         val messages = YamlFile(dir.resolve("en-us.yml"), MessageConfig.serializer(), ::MessageConfig, MainConfig.YAML)
         messages.load()
-        assertEquals("1 hour 5 minutes", messages.data.words.duration(3900))
+        assertEquals("1 hour, 5 minutes", messages.data.words.duration(3900))
         val msgText = Files.readString(dir.resolve("en-us.yml"))
-        assertTrue("admin-help:" in msgText, msgText)
+        assertTrue("admin-lines: |-" in msgText, msgText)
+        assertFalse("\\\n" in msgText, "en-us.yml must not wrap lines with trailing backslashes:\n$msgText")
+        assertFalse("\\n" in msgText, "en-us.yml multiline blocks must use literal style, not escaped \\n:\n$msgText")
+    }
+
+    @Test
+    fun `clickable pagination and copy-to-clipboard templates render Adventure click events`() {
+        val filler = SafeFiller(Locale.US, MessageConfig().words)
+        val topYaml = """
+            top:
+              header: "<click:run_command:'/{command} {previous_page}'>&c<<</click> &7{current_page}/{last_page} <click:run_command:'/{command} {next_page}'>&a>></click>"
+        """.trimIndent()
+        val custom = MainConfig.YAML.decodeFromString(MessageConfig.serializer(), topYaml)
+        val rendered = custom.top.header(filler, MessageConfig.PageMeta(2, 5, 10, 42), "this week", "xalirefer top week")
+        val comp = rendered.toComponent()
+        val clicks = collectClicks(comp)
+        assertTrue(ClickEvent.runCommand("/xalirefer top week 1") in clicks, clicks.toString())
+        assertTrue(ClickEvent.runCommand("/xalirefer top week 3") in clicks, clicks.toString())
+
+        val copyComp = MessageConfig().info.addressCopy(filler, "Alice.xalitoria.com").toComponent()
+        val copyClicks = collectClicks(copyComp)
+        assertTrue(ClickEvent.copyToClipboard("Alice.xalitoria.com") in copyClicks, copyClicks.toString())
+    }
+
+    private fun collectClicks(component: Component): List<ClickEvent<*>> = buildList {
+        component.clickEvent()?.let(::add)
+        for (child in component.children()) addAll(collectClicks(child))
     }
 
     @Test

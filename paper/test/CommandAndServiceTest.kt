@@ -278,16 +278,16 @@ class CommandAndServiceTest {
 
         // give, take, setbonus
         runCmd(console.sender, "xalirefer admin give Alice 3")
-        assertTrue(console.text().any { "Gave Alice 3 bonus referrals. They have 3." in it }, console.text().toString())
+        assertTrue(console.text().any { "Gave Alice 3 bonus referrals. They have 3 bonus (3 total)." in it }, console.text().toString())
         console.clear()
         runCmd(console.sender, "xalirefer admin take Alice 1")
-        assertTrue(console.text().any { "Took 1 bonus referrals from Alice. They have 2." in it }, console.text().toString())
+        assertTrue(console.text().any { "Took 1 bonus referral from Alice. They have 2 bonus (2 total)." in it }, console.text().toString())
         console.clear()
         runCmd(console.sender, "xalirefer admin setbonus Alice 0")
-        assertTrue(console.text().any { "Set Alice's bonus referrals to 0 (total 0)." in it }, console.text().toString())
+        assertTrue(console.text().any { "Set Alice's bonus referrals to 0 (0 total)." in it }, console.text().toString())
         console.clear()
         runCmd(console.sender, "xalirefer admin setbonus Alice -2")
-        assertTrue(console.text().any { "Set Alice's bonus referrals to -2 (total 0)." in it }, console.text().toString())
+        assertTrue(console.text().any { "Set Alice's bonus referrals to -2 (0 total)." in it }, console.text().toString())
         console.clear()
         runCmd(console.sender, "xalirefer admin setbonus Alice 0")
 

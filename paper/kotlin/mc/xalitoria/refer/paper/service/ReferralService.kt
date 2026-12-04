@@ -2,7 +2,10 @@ package mc.xalitoria.refer.paper.service
 
 import com.xalitoria.util.cache.OfflineCache
 import com.xalitoria.util.kotlin.ticks
+import com.xalitoria.util.message.SafeFiller
+import com.xalitoria.util.message.TimeWords
 import com.xalitoria.util.message.fail
+import com.xalitoria.util.message.localeOf
 import com.xalitoria.util.message.send
 import com.xalitoria.util.serial.toUuidOrNull
 import com.xalitoria.util.time.Period
@@ -233,7 +236,7 @@ class ReferralService(private val runtime: ReferRuntime) {
             }
 
             val completed = ReferralRepository.takeUnannounced(uuid)
-            if (completed.isNotEmpty()) player send msg.referral.completedWhileAway(completed.size, completed.joinToString(", "))
+            if (completed.isNotEmpty()) player send msg.referral.completedWhileAway(filler(), completed.size, completed.joinToString(", "))
         }
     }
 
@@ -258,7 +261,7 @@ class ReferralService(private val runtime: ReferRuntime) {
             PlayerRepository.seen(uuid, player.name)
             val referrer = PlayerRepository.byName(name) ?: knownToServer(name, excludeUuid = uuid)
             if (referrer == null) {
-                player send msg.referral.unknownReferrer(name)
+                player send msg.referral.unknownReferrer(filler(), name)
                 return
             }
             if (referrer.uuid == uuid) {
@@ -280,13 +283,13 @@ class ReferralService(private val runtime: ReferRuntime) {
                     return
                 }
                 if (lockIn) {
-                    player send msg.referral.locked(existing.referrerName)
+                    player send msg.referral.locked(filler(), existing.referrerName)
                     return
                 }
             } else {
                 val window = config.referral.window()
                 if (window.isPositive() && firstPlayed > 0 && System.currentTimeMillis() - firstPlayed > window.inWholeMilliseconds) {
-                    player send msg.referral.tooLate(words(window.inWholeSeconds))
+                    player send msg.referral.tooLate(filler(), words(window.inWholeSeconds))
                     return
                 }
             }
@@ -311,11 +314,12 @@ class ReferralService(private val runtime: ReferRuntime) {
 
             val requirement = words(config.playtime.requirement().inWholeSeconds)
             val now = System.currentTimeMillis()
+            val f = filler()
             when (val claim = ReferralRepository.claim(uuid, player.name, referrer.uuid, lockIn = lockIn, now = now)) {
                 Claim.Created -> {
                     referrals.put(uuid, ReferralInfo(Referral(uuid, referrer.uuid, now, 0, null, null, null, false), referrer.name))
                     refreshReferrerCaches(referrer.uuid)
-                    player send if (lockIn) msg.referral.joinedLocked(referrer.name, requirement) else msg.referral.joined(referrer.name, requirement)
+                    player send if (lockIn) msg.referral.joinedLocked(f, referrer.name, requirement) else msg.referral.joined(f, referrer.name, requirement)
                     runtime.redis?.publish(RedisReferEvent.CLAIMED, uuid, player.name, referrer.uuid, referrer.name)
                     runtime.webhooks?.emit("referral_claimed", uuid.toString(), player.name, referrer.uuid.toString(), referrer.name, detail = host)
                     _updates.tryEmit(ReferralUpdate.Claimed(uuid, referrer.uuid))
@@ -324,7 +328,7 @@ class ReferralService(private val runtime: ReferRuntime) {
                     referrals.put(uuid, ReferralInfo(Referral(uuid, referrer.uuid, now, 0, null, null, null, false), referrer.name))
                     refreshReferrerCaches(claim.previousReferrer, referrer.uuid)
                     debug("{0} switched referral to {1}, resetting playtime", player.name, referrer.name)
-                    player send msg.referral.switched(referrer.name, requirement)
+                    player send msg.referral.switched(f, referrer.name, requirement)
                     runtime.redis?.publish(
                         RedisReferEvent.SWITCHED,
                         referredUuid = uuid,
@@ -341,7 +345,7 @@ class ReferralService(private val runtime: ReferRuntime) {
                         claim.redeemed -> player send msg.referral.alreadyCompleted
                         lockIn && !claim.removed -> {
                             val currentName = PlayerRepository.get(claim.referrer)?.name ?: "?"
-                            player send msg.referral.locked(currentName)
+                            player send msg.referral.locked(f, currentName)
                         }
                         else -> player send msg.referral.alreadyReferred
                     }
@@ -723,9 +727,10 @@ class ReferralService(private val runtime: ReferRuntime) {
             refreshReferrerCaches(referral.referrer)
             debug("{0}'s referral by {1} is complete", playerName, referrerName)
 
-            referredOnline?.send(msg.referral.completed(referrerName))
+            val f = filler()
+            referredOnline?.send(msg.referral.completed(f, referrerName))
             if (referrerOnline != null) {
-                referrerOnline send msg.referral.completedReferrer(playerName, standing.total.toString())
+                referrerOnline send msg.referral.completedReferrer(f, playerName, standing.total)
                 ReferralRepository.markAnnounced(referred)
             }
 
@@ -917,7 +922,7 @@ class ReferralService(private val runtime: ReferRuntime) {
                 val standing = standingLockFor(referrer).withLock {
                     ReferralRepository.standing(referrer, onlineReferrer.name).also { standings.put(referrer, it) }
                 }
-                onlineReferrer send msg.referral.completedReferrer(event.referredName.ifBlank { "?" }, standing.total.toString())
+                onlineReferrer send msg.referral.completedReferrer(filler(), event.referredName.ifBlank { "?" }, standing.total)
             }
         }
         if (event.kind in setOf(
@@ -994,7 +999,21 @@ class ReferralService(private val runtime: ReferRuntime) {
         return RaffleOutcome.Winner(winner)
     }
 
-    fun words(seconds: Long): String = msg.words.duration(seconds)
+    @Volatile
+    private var cachedFiller: Triple<String, TimeWords, SafeFiller>? = null
+
+    /** Returns the [SafeFiller] matching the active language and [MessageConfig.words]. */
+    fun filler(): SafeFiller {
+        val lang = config.language
+        val words = msg.words
+        val current = cachedFiller
+        if (current != null && current.first == lang && current.second == words) return current.third
+        val built = SafeFiller(localeOf(lang), words)
+        cachedFiller = Triple(lang, words, built)
+        return built
+    }
+
+    fun words(seconds: Long): String = msg.words.duration(seconds, filler().locale)
 
     fun addressOf(player: Player): String? = IpRepository.normalize(player.address?.address)
 

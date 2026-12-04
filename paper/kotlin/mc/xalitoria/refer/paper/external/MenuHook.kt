@@ -1,11 +1,9 @@
 package mc.xalitoria.refer.paper.external
 
 import com.xalitoria.util.bukkit.runTask
-import com.xalitoria.util.message.toComponent
+import com.xalitoria.util.message.send
 import com.xalitoria.util.time.Period
 import mc.xalitoria.refer.paper.XaliRefer
-import net.kyori.adventure.text.event.ClickEvent
-import net.kyori.adventure.text.event.HoverEvent
 import net.xalitoria.menu.Action
 import net.xalitoria.menu.ActivatorFilter
 import net.xalitoria.menu.ActivatorSource
@@ -211,11 +209,7 @@ class MenuHook(private val plugin: XaliRefer) {
     private class ShareAddressAction(private val plugin: XaliRefer) : Action {
         override fun run(ctx: MenuContext) {
             val address = "${ctx.player.name}.${plugin.config.data.domain}"
-            val msg = plugin.messages.info
-            val component = msg.addressCopy(address).toComponent()
-                .clickEvent(ClickEvent.copyToClipboard(address))
-                .hoverEvent(HoverEvent.showText(msg.addressCopyHover.toComponent()))
-            ctx.player.sendMessage(component)
+            ctx.player send plugin.messages.info.addressCopy(plugin.service.filler(), address)
         }
     }
 

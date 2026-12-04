@@ -102,6 +102,35 @@ class ConfigFile {
         val copyComp = MessageConfig().info.addressCopy(filler, "Alice.xalitoria.com").toComponent()
         val copyClicks = collectClicks(copyComp)
         assertTrue(ClickEvent.copyToClipboard("Alice.xalitoria.com") in copyClicks, copyClicks.toString())
+
+        // Shared placeholders, footer page buttons, `yours`, and blank line omission.
+        val flexYaml = """
+            info:
+              header: "&d{player} &7({total} referrals, #{position})"
+              position: ""
+              footer: "<click:run_command:'/{command}'>Refresh</click> &7/{label}"
+            top:
+              entry: "&d#{position} <click:run_command:'/{label} info {player}'>&f{player}</click> &7- {count|number}"
+              yours: "&7You are #{position} with {count|number} ({period})"
+              footer: "<click:run_command:'/{command} {previous_page}'><<</click> {current_page}/{last_page} <click:run_command:'/{command} {next_page}'>>></click>"
+            list:
+              footer: "<click:run_command:'/{command} {next_page}'>Next for {player}</click>"
+        """.trimIndent()
+        val flex = MainConfig.YAML.decodeFromString(MessageConfig.serializer(), flexYaml)
+        val infoValues = MessageConfig.Info.Values(player = "Alice", address = "Alice.xalitoria.com", total = 4, referrals = 3, bonus = 1, position = 2, label = "xalirefer", command = "xalirefer info Alice")
+        assertEquals("&dAlice &7(4 referrals, #2)", flex.info.header(filler, infoValues))
+        assertEquals("", flex.info.position(filler, infoValues))
+        assertTrue(ClickEvent.runCommand("/xalirefer info Alice") in collectClicks(flex.info.footer(filler, infoValues).toComponent()))
+
+        val topCtx = MessageConfig.Top.Context(PageMeta(2, 5, 10, 42), period = "this week", periodKey = "week", label = "xalirefer", command = "xalirefer top week")
+        val footerClicks = collectClicks(flex.top.footer(filler, topCtx).toComponent())
+        assertTrue(ClickEvent.runCommand("/xalirefer top week 1") in footerClicks, footerClicks.toString())
+        assertTrue(ClickEvent.runCommand("/xalirefer top week 3") in footerClicks, footerClicks.toString())
+        assertTrue(ClickEvent.runCommand("/xalirefer info Alice") in collectClicks(flex.top.entry(filler, 1, "Alice", 4, 3, 1, topCtx).toComponent()))
+        assertEquals("&7You are #2 with 4 (this week)", flex.top.yours(filler, 2, "Alice", 4, 3, 1, topCtx))
+
+        val listCtx = MessageConfig.ReferList.Context("Alice", PageMeta(1, 3, 10, 25), label = "xalirefer", command = "xalirefer list")
+        assertTrue(ClickEvent.runCommand("/xalirefer list 2") in collectClicks(flex.list.footer(filler, listCtx).toComponent()))
     }
 
     private fun collectClicks(component: Component): List<ClickEvent<*>> = buildList {

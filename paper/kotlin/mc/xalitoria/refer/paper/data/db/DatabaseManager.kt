@@ -33,7 +33,7 @@ object DatabaseManager {
     internal fun attach(source: HikariDataSource, config: DatabaseConfig) {
         dataSource = source
         tablePrefix = DatabaseConfig.checkPrefix(config.tablePrefix)
-        database = Databases.connect(source)
+        database = Databases.connect(source, Databases.Retry(attempts = 8, minDelayMillis = 5, maxDelayMillis = 60))
         debug("Attaching database: prefix='{0}'", tablePrefix)
 
         Databases.migrate(database, PlayerTable, ReferralTable, BonusTable, IpTable) { debug("Schema statement: {0}", it) }

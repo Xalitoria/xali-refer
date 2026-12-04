@@ -13,7 +13,7 @@ time is counted by [XaliPlaytime](../playtime/README.md), which this plugin need
 - [Installation](#installation): [Requirements](#requirements), [Modules](#modules),
   [Building and installing](#building-and-installing), [Removal](#removal)
 - [How it works](#how-it-works), [How time is counted](#how-time-is-counted)
-- [Configuration](#configuration): [Files](#files), [config.yml](#configyml), [Database](#database), [Redis](#redis)
+- [Configuration](#configuration): [Files](#files), [config.yml](#configyml), [Messages](#messages), [Database](#database), [Redis](#redis)
 - [Usage](#usage): [Commands](#commands), [The address log and review](#the-address-log-and-review),
   [Permissions](#permissions), [Placeholders](#placeholders), [XaliMenu](#xalimenu)
 - [Webhooks](#webhooks): [Outgoing webhooks](#outgoing-webhooks), [Incoming webhooks](#incoming-webhooks)
@@ -156,6 +156,15 @@ completion:
     - "lp user {referrer} parent addtemp supporter 30d"
     - "eco give {referrer} 500"
 ```
+
+### Messages
+
+`language/<language>.yml` uses named, localized placeholders (`SafeFiller` / `LocalizedPlaceholders` in [util](../util/README.md)) and MiniMessage formatting. Any template left empty `""` is omitted, and every line of a view shares its context placeholders:
+
+- **`info`**: `header`, `address`, `count`, `position`, `pending-count`, `progress`, `referral-done`, `referral-removed`, `no-referral`, and optional `footer` all share `{player}`, `{address}`, `{total}`, `{referrals}`, `{bonus}`, `{position}`, `{pending}` (`{count}`), `{referrer}`, `{done}`, `{required}`, `{percent}`, `{label}`, and `{command}`.
+- **`top`**: `header`, `entry`, `empty`, optional `yours`, and optional `footer` all share `{period}`, `{period_key}`, `{previous_page}`, `{current_page}`, `{next_page}`, `{last_page}`, `{per_page}`, `{elements}`, `{label}`, and `{command}` (so clickable page buttons such as `<click:run_command:'/{command} {next_page}'>>></click>` work in both `header` and `footer`), plus `{position}`, `{player}`, `{count}`, `{referrals}`, and `{bonus}` on `entry` and `yours`.
+- **`list`, `online`, `pending`, `log`**: `header`, entries, `empty`, and optional `footer` all share `{previous_page}`, `{current_page}`, `{next_page}`, `{last_page}`, `{per_page}`, `{elements}`, `{label}`, and `{command}` (plus `{player}`, `{referrer}`, or `{address}` where applicable).
+- **`stats`**: `header`, `players`, `referrals`, `online`, `bonus`, and optional `footer` all share `{players}`, `{total}`, `{referrals_total}`, `{completed}`, `{pending}`, `{removed}`, `{active}`, `{online_total}`, `{bonus}`, `{label}`, and `{command}`.
 
 ### Database
 

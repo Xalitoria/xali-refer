@@ -209,6 +209,10 @@ class ReferralService(private val runtime: ReferRuntime) {
      * A player comes in: their row, the address they joined from for the log, the referral they are finishing,
      * their current standing, and referrals that were completed while they were away.
      */
+    private fun sendIfPresent(player: Player?, text: String) {
+        if (player != null && text.isNotBlank()) player send text
+    }
+
     suspend fun arrive(player: Player, address: String?) {
         val uuid = player.uniqueId
         lockFor(uuid).withLock {
@@ -236,7 +240,7 @@ class ReferralService(private val runtime: ReferRuntime) {
             }
 
             val completed = ReferralRepository.takeUnannounced(uuid)
-            if (completed.isNotEmpty()) player send msg.referral.completedWhileAway(filler(), completed.size, completed.joinToString(", "))
+            if (completed.isNotEmpty()) sendIfPresent(player, msg.referral.completedWhileAway(filler(), completed.size, completed.joinToString(", ")))
         }
     }
 
@@ -253,7 +257,7 @@ class ReferralService(private val runtime: ReferRuntime) {
         debug("{0} joined with the address of {1}", player.name, name)
 
         if (name.equals(player.name, ignoreCase = true)) {
-            player send msg.referral.self
+            sendIfPresent(player, msg.referral.self)
             return
         }
 
@@ -261,11 +265,11 @@ class ReferralService(private val runtime: ReferRuntime) {
             PlayerRepository.seen(uuid, player.name)
             val referrer = PlayerRepository.byName(name) ?: knownToServer(name, excludeUuid = uuid)
             if (referrer == null) {
-                player send msg.referral.unknownReferrer(filler(), name)
+                sendIfPresent(player, msg.referral.unknownReferrer(filler(), name))
                 return
             }
             if (referrer.uuid == uuid) {
-                player send msg.referral.self
+                sendIfPresent(player, msg.referral.self)
                 return
             }
 
@@ -275,21 +279,21 @@ class ReferralService(private val runtime: ReferRuntime) {
             if (existingRef != null) {
                 if (existingRef.referrer == referrer.uuid) return
                 if (existingRef.isRedeemed) {
-                    player send msg.referral.alreadyCompleted
+                    sendIfPresent(player, msg.referral.alreadyCompleted)
                     return
                 }
                 if (existingRef.isRemoved) {
-                    player send msg.referral.alreadyReferred
+                    sendIfPresent(player, msg.referral.alreadyReferred)
                     return
                 }
                 if (lockIn) {
-                    player send msg.referral.locked(filler(), existing.referrerName)
+                    sendIfPresent(player, msg.referral.locked(filler(), existing.referrerName))
                     return
                 }
             } else {
                 val window = config.referral.window()
                 if (window.isPositive() && firstPlayed > 0 && System.currentTimeMillis() - firstPlayed > window.inWholeMilliseconds) {
-                    player send msg.referral.tooLate(filler(), words(window.inWholeSeconds))
+                    sendIfPresent(player, msg.referral.tooLate(filler(), words(window.inWholeSeconds)))
                     return
                 }
             }
@@ -319,7 +323,7 @@ class ReferralService(private val runtime: ReferRuntime) {
                 Claim.Created -> {
                     referrals.put(uuid, ReferralInfo(Referral(uuid, referrer.uuid, now, 0, null, null, null, false), referrer.name))
                     refreshReferrerCaches(referrer.uuid)
-                    player send if (lockIn) msg.referral.joinedLocked(f, referrer.name, requirement) else msg.referral.joined(f, referrer.name, requirement)
+                    sendIfPresent(player, if (lockIn) msg.referral.joinedLocked(f, referrer.name, requirement) else msg.referral.joined(f, referrer.name, requirement))
                     runtime.redis?.publish(RedisReferEvent.CLAIMED, uuid, player.name, referrer.uuid, referrer.name)
                     runtime.webhooks?.emit("referral_claimed", uuid.toString(), player.name, referrer.uuid.toString(), referrer.name, detail = host)
                     _updates.tryEmit(ReferralUpdate.Claimed(uuid, referrer.uuid))
@@ -328,7 +332,7 @@ class ReferralService(private val runtime: ReferRuntime) {
                     referrals.put(uuid, ReferralInfo(Referral(uuid, referrer.uuid, now, 0, null, null, null, false), referrer.name))
                     refreshReferrerCaches(claim.previousReferrer, referrer.uuid)
                     debug("{0} switched referral to {1}, resetting playtime", player.name, referrer.name)
-                    player send msg.referral.switched(f, referrer.name, requirement)
+                    sendIfPresent(player, msg.referral.switched(f, referrer.name, requirement))
                     runtime.redis?.publish(
                         RedisReferEvent.SWITCHED,
                         referredUuid = uuid,
@@ -342,15 +346,15 @@ class ReferralService(private val runtime: ReferRuntime) {
                 }
                 is Claim.Already -> if (claim.referrer != referrer.uuid) {
                     when {
-                        claim.redeemed -> player send msg.referral.alreadyCompleted
+                        claim.redeemed -> sendIfPresent(player, msg.referral.alreadyCompleted)
                         lockIn && !claim.removed -> {
                             val currentName = PlayerRepository.get(claim.referrer)?.name ?: "?"
-                            player send msg.referral.locked(f, currentName)
+                            sendIfPresent(player, msg.referral.locked(f, currentName))
                         }
-                        else -> player send msg.referral.alreadyReferred
+                        else -> sendIfPresent(player, msg.referral.alreadyReferred)
                     }
                 }
-                Claim.Self -> player send msg.referral.self
+                Claim.Self -> sendIfPresent(player, msg.referral.self)
             }
         }
     }
@@ -728,9 +732,9 @@ class ReferralService(private val runtime: ReferRuntime) {
             debug("{0}'s referral by {1} is complete", playerName, referrerName)
 
             val f = filler()
-            referredOnline?.send(msg.referral.completed(f, referrerName))
+            sendIfPresent(referredOnline, msg.referral.completed(f, referrerName))
             if (referrerOnline != null) {
-                referrerOnline send msg.referral.completedReferrer(f, playerName, standing.total)
+                sendIfPresent(referrerOnline, msg.referral.completedReferrer(f, playerName, standing.total))
                 ReferralRepository.markAnnounced(referred)
             }
 
@@ -922,7 +926,7 @@ class ReferralService(private val runtime: ReferRuntime) {
                 val standing = standingLockFor(referrer).withLock {
                     ReferralRepository.standing(referrer, onlineReferrer.name).also { standings.put(referrer, it) }
                 }
-                onlineReferrer send msg.referral.completedReferrer(filler(), event.referredName.ifBlank { "?" }, standing.total)
+                sendIfPresent(onlineReferrer, msg.referral.completedReferrer(filler(), event.referredName.ifBlank { "?" }, standing.total))
             }
         }
         if (event.kind in setOf(

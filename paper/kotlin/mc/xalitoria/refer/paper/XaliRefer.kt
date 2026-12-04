@@ -198,8 +198,9 @@ class XaliRefer : JavaPlugin(), ReferRuntime {
         sharedMessages = null
         applyDebug()
         setupMenu()
-        if (previous.redis != newConfig.data.redis) setupRedis()
+        if (previous.redis != newConfig.data.redis) setupRedis() else publishActiveLocale()
         if (previous.webhooks != newConfig.data.webhooks) setupWebhooks()
+        scope.launch { runCatching { service.refreshBoard() } }
         debug("Reloaded")
     }
 
@@ -277,11 +278,18 @@ class XaliRefer : JavaPlugin(), ReferRuntime {
         )
         sync.start()
         redis = sync
-        // Offer local language file to Redis once connected on reload/start.
-        val langPath = dataPath.resolve("language", "${config.data.language}.yml")
-        if (langPath.exists()) {
-            scope.launch {
-                runCatching { sync.publishLocale(config.data.language, langPath.readText(Charsets.UTF_8)) }
+        publishActiveLocale()
+    }
+
+    private fun publishActiveLocale() {
+        val sync = redis ?: return
+        val lang = config.data.language
+        val langPath = dataPath.resolve("language", "$lang.yml")
+        if (!langPath.exists()) return
+        scope.launch {
+            runCatching {
+                val age = (System.currentTimeMillis() - java.nio.file.Files.getLastModifiedTime(langPath).toMillis()).coerceAtLeast(0L)
+                sync.publishLocale(lang, langPath.readText(Charsets.UTF_8), age)
             }
         }
     }

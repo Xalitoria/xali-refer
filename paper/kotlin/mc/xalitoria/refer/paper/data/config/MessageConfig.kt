@@ -12,6 +12,9 @@ import kotlinx.serialization.Serializable
 /** What every heading starts with: the same colors in every Xali plugin. */
 private const val HEAD = "{#a0a>}&lXALI{#fff<}&f&lREFER &7>"
 
+/** Strips characters that could break out of a quoted MiniMessage click argument such as `<click:run_command:'/{command}'>`. */
+private fun sanitizeCommand(command: String): String = command.filterNot { it in "'\"\\<>\r\n" }
+
 /**
  * Every message the plugin sends, stored in `language/<language>.yml`.
  *
@@ -58,6 +61,9 @@ data class MessageConfig(
         @SerialName("player-not-found")
         @YamlComment("Placeholders: {player}")
         private val playerNotFound: String = "No player called {player} has joined.",
+        @SerialName("unknown-period")
+        @YamlComment("Placeholders: {period}")
+        private val unknownPeriod: String = "Unknown period: {period}",
         val reload: String = "Configuration reloaded.",
         @SerialName("reload-failed")
         @YamlComment("Placeholders: {reason}")
@@ -70,6 +76,7 @@ data class MessageConfig(
         val debug: State = State("Debug logging is on.", "Debug logging is off."),
     ) {
         fun playerNotFound(filler: SafeFiller, name: String): String = filler.fill(playerNotFound, "player" to name)
+        fun unknownPeriod(filler: SafeFiller, period: String): String = filler.fill(unknownPeriod, "period" to period)
         fun reloadFailed(filler: SafeFiller, reason: String): String = filler.fill(reloadFailed, "reason" to reason)
     }
 
@@ -165,90 +172,205 @@ data class MessageConfig(
 
     @Serializable
     data class Info(
-        @YamlComment("Placeholders: {player}")
+        @YamlComment(
+            "Every line in `info` shares all player placeholders: {player}, {address}, {total}, {referrals}, {bonus},",
+            "{position}, {pending}, {count} (alias for {pending}), {referrer}, {done}, {required}, {percent}, {label}, {command}.",
+            "Leave any line empty \"\" to omit it.",
+        )
         private val header: String = "$HEAD &d{player}",
-        @YamlComment("Shown inside /refer and /refer info. Supports click/hover MiniMessage tags. Placeholders: {address}")
+        @YamlComment("Shown inside /refer and /refer info. Supports click/hover MiniMessage tags and all `info` placeholders.")
         private val address: String = "&dAddress: <click:copy_to_clipboard:'{address}'><hover:show_text:'&eClick to copy your referral address'>&f{address}</hover></click>",
         @SerialName("address-copy")
-        @YamlComment("Shown by /refer ip and XaliMenu's xalirefer:share action. Placeholders: {address}")
+        @YamlComment("Shown by /refer ip and XaliMenu's xalirefer:share action. Placeholders: {address}, {player}, {label}, {command}")
         private val addressCopy: String = "$HEAD &dYour referral address: <click:copy_to_clipboard:'{address}'><hover:show_text:'&eClick to copy your referral address'>&f{address} &7(click to copy)</hover></click>",
-        @YamlComment("Placeholders: {total}, {referrals}, {bonus}")
+        @YamlComment("Default placeholders: {total}, {referrals}, {bonus}")
         private val count: String = "&dReferrals: &f{total|number} &7({referrals|number} from players, {bonus|number} bonus)",
-        @YamlComment("Shown when the player is on the leaderboard. Placeholders: {position}")
+        @YamlComment("Shown when the player is on the leaderboard. Default placeholder: {position}")
         private val position: String = "&dPosition: &f#{position}",
         @SerialName("pending-count")
-        @YamlComment("Shown when the player has open referrals in progress. Placeholders: {count}")
+        @YamlComment("Shown when the player has open referrals in progress. Default placeholder: {count} (also {pending})")
         private val pendingCount: String = "&dStill playing for it: &f{count|number}",
-        @YamlComment("Placeholders: {referrer}, {done}, {required}, {percent}")
+        @YamlComment("Default placeholders: {referrer}, {done}, {required}, {percent}")
         private val progress: String = "&dYour referral by {referrer}: &f{done}&7/{required} &7({percent}%)",
         @SerialName("referral-done")
-        @YamlComment("Placeholders: {referrer}")
+        @YamlComment("Default placeholder: {referrer}")
         private val referralDone: String = "&dYour referral by {referrer}: &aDone",
         @SerialName("referral-removed")
-        val referralRemoved: String = "&cYour referral is not being counted.",
+        private val referralRemoved: String = "&cYour referral is not being counted.",
         @SerialName("no-referral")
-        val noReferral: String = "&7No one referred you.",
-        @YamlComment("Optional bottom line (leave empty \"\" to omit).")
-        val footer: String = "",
+        private val noReferral: String = "&7No one referred you.",
+        @YamlComment("Optional bottom line (leave empty \"\" to omit). Supports all `info` placeholders, {label}, and {command}.")
+        private val footer: String = "",
     ) {
-        fun header(filler: SafeFiller, player: String): String = filler.fill(header, "player" to player)
-        fun address(filler: SafeFiller, address: String): String = filler.fill(this.address, "address" to address)
-        fun addressCopy(filler: SafeFiller, address: String): String = filler.fill(addressCopy, "address" to address)
-        fun count(filler: SafeFiller, total: Int, referrals: Int, bonus: Int): String =
-            filler.fill(count, "total" to total, "referrals" to referrals, "bonus" to bonus)
-        fun position(filler: SafeFiller, position: Int): String = filler.fill(this.position, "position" to position)
-        fun pendingCount(filler: SafeFiller, count: Int): String = filler.fill(pendingCount, "count" to count)
-        fun progress(filler: SafeFiller, referrer: String, done: String, required: String, percent: Int): String =
-            filler.fill(progress, "referrer" to referrer, "done" to done, "required" to required, "percent" to percent)
-        fun referralDone(filler: SafeFiller, referrer: String): String = filler.fill(referralDone, "referrer" to referrer)
+        /** Shared placeholder values available to every template in `info`. */
+        data class Values(
+            val player: String = "",
+            val address: String = "",
+            val total: Int = 0,
+            val referrals: Int = 0,
+            val bonus: Int = 0,
+            val position: Int? = null,
+            val pending: Int = 0,
+            val referrer: String = "",
+            val done: String = "",
+            val required: String = "",
+            val percent: Int = 0,
+            val label: String = "",
+            val command: String = "",
+        ) {
+            internal fun fill(filler: SafeFiller, template: String): String {
+                if (template.isBlank()) return ""
+                return filler.fillExcept(
+                    template,
+                    RAW_KEYS,
+                    "player" to player,
+                    "address" to address,
+                    "total" to total,
+                    "referrals" to referrals,
+                    "bonus" to bonus,
+                    "position" to (position ?: ""),
+                    "pending" to pending,
+                    "count" to pending,
+                    "referrer" to referrer,
+                    "done" to done,
+                    "required" to required,
+                    "percent" to percent,
+                    "label" to label,
+                    "command" to sanitizeCommand(command),
+                )
+            }
+
+            companion object {
+                private val RAW_KEYS = setOf("command")
+            }
+        }
+
+        fun header(filler: SafeFiller, values: Values): String = values.fill(filler, header)
+        fun header(filler: SafeFiller, player: String): String = header(filler, Values(player = player))
+        fun address(filler: SafeFiller, values: Values): String = values.fill(filler, address)
+        fun address(filler: SafeFiller, address: String): String = address(filler, Values(address = address))
+        fun addressCopy(filler: SafeFiller, address: String, player: String = "", label: String = "", command: String = ""): String =
+            Values(player = player, address = address, label = label, command = command).fill(filler, addressCopy)
+        fun count(filler: SafeFiller, values: Values): String = values.fill(filler, count)
+        fun position(filler: SafeFiller, values: Values): String = values.fill(filler, position)
+        fun pendingCount(filler: SafeFiller, values: Values): String = values.fill(filler, pendingCount)
+        fun progress(filler: SafeFiller, values: Values): String = values.fill(filler, progress)
+        fun referralDone(filler: SafeFiller, values: Values): String = values.fill(filler, referralDone)
+        fun referralRemoved(filler: SafeFiller, values: Values): String = values.fill(filler, referralRemoved)
+        fun noReferral(filler: SafeFiller, values: Values): String = values.fill(filler, noReferral)
+        fun footer(filler: SafeFiller, values: Values): String = values.fill(filler, footer)
     }
 
     @Serializable
     data class Top(
         @YamlComment(
-            "Placeholders: {period} (from `periods.*`), {previous_page}, {current_page}, {next_page}, {last_page}, {per_page}, {elements}.",
+            "Placeholders: {period} (from `periods.*`), {period_key}, {label}, {previous_page}, {current_page}, {next_page}, {last_page}, {per_page}, {elements}.",
             "For clickable page buttons, {command} is this leaderboard's command without the page, as in",
             "<click:run_command:'/{command} {previous_page}'>&c<<</click> &7{current_page}/{last_page} <click:run_command:'/{command} {next_page}'>&a>></click>",
+            "(also available in `footer`, `entry`, `yours`, and `empty`).",
         )
         private val header: String = "$HEAD &dTop referrers, {period} &7({current_page}/{last_page})",
-        @YamlComment("One leaderboard row. Placeholders: {position}, {player}, {count}, {referrals}, {bonus}")
+        @YamlComment("One leaderboard row. Placeholders: {position}, {player}, {count}, {referrals}, {bonus}, plus all `top.header` placeholders.")
         private val entry: String = "&d#{position} &f{player} &7- {count|number}",
-        val empty: String = "&7Nobody has referred anyone yet.",
-        @YamlComment("Optional bottom line (leave empty \"\" to omit).")
-        val footer: String = "",
+        @YamlComment("Shown when the leaderboard is empty. Supports all `top.header` placeholders.")
+        private val empty: String = "&7Nobody has referred anyone yet.",
+        @YamlComment("Optional line showing the viewer's own rank when on the board (leave empty \"\" to omit). Placeholders: {position}, {player}, {count}, {referrals}, {bonus}, plus all `top.header` placeholders.")
+        private val yours: String = "",
+        @YamlComment("Optional bottom line (leave empty \"\" to omit). Supports all `top.header` placeholders, including {command} and page buttons.")
+        private val footer: String = "",
     ) {
-        fun header(filler: SafeFiller, page: PageMeta, periodText: String, command: String): String =
-            filler.fillPageExcept(header, setOf("period"), page, command, "period" to periodText)
+        data class Context(
+            val page: PageMeta,
+            val period: String,
+            val periodKey: String = "",
+            val label: String = "",
+            val command: String = "",
+        ) {
+            internal fun fill(filler: SafeFiller, template: String, vararg extra: Pair<String, Any?>): String {
+                if (template.isBlank()) return ""
+                return filler.fillPageExcept(
+                    template,
+                    RAW_KEYS,
+                    page,
+                    command,
+                    "period" to period,
+                    "period_key" to periodKey,
+                    "label" to label,
+                    *extra,
+                )
+            }
 
-        fun entry(filler: SafeFiller, position: Int, player: String, count: Int, referrals: Int, bonus: Int): String =
-            filler.fill(entry, "position" to position, "player" to player, "count" to count, "referrals" to referrals, "bonus" to bonus)
+            companion object {
+                private val RAW_KEYS = setOf("period")
+            }
+        }
+
+        fun header(filler: SafeFiller, context: Context): String = context.fill(filler, header)
+
+        fun header(filler: SafeFiller, page: PageMeta, periodText: String, command: String): String =
+            header(filler, Context(page, period = periodText, command = command))
+
+        fun entry(filler: SafeFiller, position: Int, player: String, count: Int, referrals: Int, bonus: Int, context: Context): String =
+            context.fill(filler, entry, "position" to position, "player" to player, "count" to count, "referrals" to referrals, "bonus" to bonus)
+
+        fun empty(filler: SafeFiller, context: Context): String = context.fill(filler, empty)
+
+        fun yours(filler: SafeFiller, position: Int, player: String, count: Int, referrals: Int, bonus: Int, context: Context): String =
+            context.fill(filler, yours, "position" to position, "player" to player, "count" to count, "referrals" to referrals, "bonus" to bonus)
+
+        fun footer(filler: SafeFiller, context: Context): String = context.fill(filler, footer)
     }
 
     @Serializable
     data class ReferList(
         @YamlComment(
-            "Placeholders: {player}, {previous_page}, {current_page}, {next_page}, {last_page}, {per_page}, {elements}, {command}.",
-            "Use {command} with {previous_page}/{next_page} for clickable page buttons.",
+            "Placeholders: {player}, {label}, {previous_page}, {current_page}, {next_page}, {last_page}, {per_page}, {elements}, {command}.",
+            "Use {command} with {previous_page}/{next_page} for clickable page buttons (also available in `footer`, `entry`, and `empty`).",
         )
         private val header: String = "$HEAD &d{player}'s referrals &7({current_page}/{last_page})",
-        @YamlComment("Placeholders: {player}, {status}")
+        @YamlComment("Placeholders: {player}, {referrer}, {status}, plus all `list.header` placeholders.")
         private val entry: String = "  &f{player} &7- {status}",
         val done: String = "&aDone",
         @YamlComment("Placeholders: {done}, {required}, {percent}")
         private val progress: String = "&7{done}/{required}",
         val removed: String = "&cNot counted",
-        val empty: String = "&7No referrals.",
-        @YamlComment("Optional bottom line (leave empty \"\" to omit).")
-        val footer: String = "",
+        @YamlComment("Supports all `list.header` placeholders.")
+        private val empty: String = "&7No referrals.",
+        @YamlComment("Optional bottom line (leave empty \"\" to omit). Supports all `list.header` placeholders, including {command} and page buttons.")
+        private val footer: String = "",
     ) {
-        fun header(filler: SafeFiller, player: String, page: PageMeta, command: String): String =
-            filler.fillPage(header, page, command, "player" to player)
+        data class Context(
+            val player: String,
+            val page: PageMeta,
+            val label: String = "",
+            val command: String = "",
+        ) {
+            internal fun fill(filler: SafeFiller, template: String, rawKeys: Set<String> = emptySet(), vararg extra: Pair<String, Any?>): String {
+                if (template.isBlank()) return ""
+                return filler.fillPageExcept(
+                    template,
+                    rawKeys,
+                    page,
+                    command,
+                    "player" to player,
+                    "referrer" to player,
+                    "label" to label,
+                    *extra,
+                )
+            }
+        }
 
-        fun entry(filler: SafeFiller, player: String, status: String): String =
-            filler.fillExcept(entry, rawKeys = setOf("status"), "player" to player, "status" to status)
+        fun header(filler: SafeFiller, context: Context): String = context.fill(filler, header)
+
+        fun entry(filler: SafeFiller, player: String, status: String, context: Context): String =
+            context.fill(filler, entry, rawKeys = setOf("status"), "player" to player, "status" to status)
 
         fun progress(filler: SafeFiller, done: String, required: String, percent: Int): String =
             filler.fill(progress, "done" to done, "required" to required, "percent" to percent)
+
+        fun empty(filler: SafeFiller, context: Context): String = context.fill(filler, empty)
+
+        fun footer(filler: SafeFiller, context: Context): String = context.fill(filler, footer)
     }
 
     @Serializable
@@ -282,73 +404,139 @@ data class MessageConfig(
 
     @Serializable
     data class Online(
-        @YamlComment("Placeholders: {elements}, {previous_page}, {current_page}, {next_page}, {last_page}, {per_page}, {command}")
+        @YamlComment("Placeholders: {elements}, {previous_page}, {current_page}, {next_page}, {last_page}, {per_page}, {label}, {command} (also available in `footer` and `empty`).")
         private val header: String = "$HEAD &dOnline active referrals &7({elements|number} online, {current_page}/{last_page})",
         @SerialName("all-header")
-        @YamlComment("Placeholders: {elements}, {previous_page}, {current_page}, {next_page}, {last_page}, {per_page}, {command}")
+        @YamlComment("Placeholders: {elements}, {previous_page}, {current_page}, {next_page}, {last_page}, {per_page}, {label}, {command}")
         private val allHeader: String = "$HEAD &dOnline referred players &7({elements|number} online, {current_page}/{last_page})",
         @SerialName("by-header")
-        @YamlComment("Placeholders: {referrer}, {elements}, {previous_page}, {current_page}, {next_page}, {last_page}, {per_page}, {command}")
+        @YamlComment("Placeholders: {referrer}, {elements}, {previous_page}, {current_page}, {next_page}, {last_page}, {per_page}, {label}, {command}")
         private val byHeader: String = "$HEAD &dOnline referrals for {referrer} &7({elements|number} online, {current_page}/{last_page})",
         @SerialName("entry-open")
-        @YamlComment("Placeholders: {player}, {referrer}, {done}, {required}, {percent}")
+        @YamlComment("Placeholders: {player}, {referrer}, {done}, {required}, {percent}, {label}, {command}")
         private val entryOpen: String = "  &f{player} &7-> &d{referrer} &7- &e{done}/{required} &7({percent}%)",
         @SerialName("entry-done")
-        @YamlComment("Placeholders: {player}, {referrer}")
+        @YamlComment("Placeholders: {player}, {referrer}, {label}, {command}")
         private val entryDone: String = "  &f{player} &7-> &d{referrer} &7- &aDone",
         @SerialName("entry-removed")
-        @YamlComment("Placeholders: {player}, {referrer}")
+        @YamlComment("Placeholders: {player}, {referrer}, {label}, {command}")
         private val entryRemoved: String = "  &f{player} &7-> &d{referrer} &7- &cNot counted",
-        val empty: String = "&7No online players match.",
-        @YamlComment("Optional bottom line (leave empty \"\" to omit).")
-        val footer: String = "",
+        @YamlComment("Supports all `online.header` placeholders.")
+        private val empty: String = "&7No online players match.",
+        @YamlComment("Optional bottom line (leave empty \"\" to omit). Supports all `online.header` placeholders, including {command} and page buttons.")
+        private val footer: String = "",
     ) {
-        fun header(filler: SafeFiller, page: PageMeta, command: String): String = filler.fillPage(header, page, command)
-        fun allHeader(filler: SafeFiller, page: PageMeta, command: String): String = filler.fillPage(allHeader, page, command)
-        fun byHeader(filler: SafeFiller, referrer: String, page: PageMeta, command: String): String =
-            filler.fillPage(byHeader, page, command, "referrer" to referrer)
-        fun entryOpen(filler: SafeFiller, player: String, referrer: String, done: String, required: String, percent: Int): String =
-            filler.fill(entryOpen, "player" to player, "referrer" to referrer, "done" to done, "required" to required, "percent" to percent)
-        fun entryDone(filler: SafeFiller, player: String, referrer: String): String =
-            filler.fill(entryDone, "player" to player, "referrer" to referrer)
-        fun entryRemoved(filler: SafeFiller, player: String, referrer: String): String =
-            filler.fill(entryRemoved, "player" to player, "referrer" to referrer)
+        data class Context(
+            val page: PageMeta,
+            val label: String = "",
+            val command: String = "",
+            val referrer: String = "",
+        ) {
+            internal fun fill(filler: SafeFiller, template: String, vararg extra: Pair<String, Any?>): String {
+                if (template.isBlank()) return ""
+                return filler.fillPage(template, page, command, "label" to label, "referrer" to referrer, *extra)
+            }
+        }
+
+        fun header(filler: SafeFiller, context: Context): String = context.fill(filler, header)
+        fun allHeader(filler: SafeFiller, context: Context): String = context.fill(filler, allHeader)
+        fun byHeader(filler: SafeFiller, context: Context): String = context.fill(filler, byHeader)
+        fun entryOpen(filler: SafeFiller, player: String, referrer: String, done: String, required: String, percent: Int, context: Context): String =
+            context.fill(filler, entryOpen, "player" to player, "referrer" to referrer, "done" to done, "required" to required, "percent" to percent)
+        fun entryDone(filler: SafeFiller, player: String, referrer: String, context: Context): String =
+            context.fill(filler, entryDone, "player" to player, "referrer" to referrer)
+        fun entryRemoved(filler: SafeFiller, player: String, referrer: String, context: Context): String =
+            context.fill(filler, entryRemoved, "player" to player, "referrer" to referrer)
+        fun empty(filler: SafeFiller, context: Context): String = context.fill(filler, empty)
+        fun footer(filler: SafeFiller, context: Context): String = context.fill(filler, footer)
     }
 
     @Serializable
     data class Pending(
-        @YamlComment("Placeholders: {elements}, {previous_page}, {current_page}, {next_page}, {last_page}, {per_page}, {command}")
+        @YamlComment("Placeholders: {elements}, {previous_page}, {current_page}, {next_page}, {last_page}, {per_page}, {label}, {command} (also available in `footer` and `empty`).")
         private val header: String = "$HEAD &dPending referrals &7({elements|number} total, {current_page}/{last_page})",
-        @YamlComment("Placeholders: {player}, {referrer}, {done}, {required}, {percent}")
+        @YamlComment("Placeholders: {player}, {referrer}, {done}, {required}, {percent}, {label}, {command}")
         private val entry: String = "  &f{player} &7-> &d{referrer} &7- &e{done}/{required} &7({percent}%)",
-        val empty: String = "&7There are no pending referrals.",
-        @YamlComment("Optional bottom line (leave empty \"\" to omit).")
-        val footer: String = "",
+        @YamlComment("Supports all `pending.header` placeholders.")
+        private val empty: String = "&7There are no pending referrals.",
+        @YamlComment("Optional bottom line (leave empty \"\" to omit). Supports all `pending.header` placeholders, including {command} and page buttons.")
+        private val footer: String = "",
     ) {
-        fun header(filler: SafeFiller, page: PageMeta, command: String): String = filler.fillPage(header, page, command)
-        fun entry(filler: SafeFiller, player: String, referrer: String, done: String, required: String, percent: Int): String =
-            filler.fill(entry, "player" to player, "referrer" to referrer, "done" to done, "required" to required, "percent" to percent)
+        data class Context(
+            val page: PageMeta,
+            val label: String = "",
+            val command: String = "",
+        ) {
+            internal fun fill(filler: SafeFiller, template: String, vararg extra: Pair<String, Any?>): String {
+                if (template.isBlank()) return ""
+                return filler.fillPage(template, page, command, "label" to label, *extra)
+            }
+        }
+
+        fun header(filler: SafeFiller, context: Context): String = context.fill(filler, header)
+        fun entry(filler: SafeFiller, player: String, referrer: String, done: String, required: String, percent: Int, context: Context): String =
+            context.fill(filler, entry, "player" to player, "referrer" to referrer, "done" to done, "required" to required, "percent" to percent)
+        fun empty(filler: SafeFiller, context: Context): String = context.fill(filler, empty)
+        fun footer(filler: SafeFiller, context: Context): String = context.fill(filler, footer)
     }
 
     @Serializable
     data class Stats(
-        val header: String = "$HEAD &dReferral Statistics",
-        @YamlComment("Placeholders: {players}")
+        @YamlComment("Supports all `stats` placeholders: {players}, {total}, {referrals_total}, {completed}, {pending}, {removed}, {active}, {online_total}, {bonus}, {label}, {command}. Leave empty \"\" to omit.")
+        private val header: String = "$HEAD &dReferral Statistics",
+        @YamlComment("Default placeholder: {players}")
         private val players: String = "&dPlayers seen: &f{players|number}",
-        @YamlComment("Placeholders: {total}, {completed}, {pending}, {removed}")
+        @YamlComment("Default placeholders: {total}, {completed}, {pending}, {removed}")
         private val referrals: String = "&dReferrals: &f{total|number} &7(&a{completed|number} completed&7, &e{pending|number} pending&7, &c{removed|number} removed&7)",
-        @YamlComment("Placeholders: {active}, {total}")
+        @YamlComment("Default placeholders: {active}, {total} (online total; {referrals_total} for all referrals)")
         private val online: String = "&dOnline active referrals: &f{active|number} &7({total|number} total online referred)",
-        @YamlComment("Placeholders: {bonus}")
+        @YamlComment("Default placeholder: {bonus}")
         private val bonus: String = "&dNet bonus referrals: &f{bonus|number}",
-        @YamlComment("Optional bottom line (leave empty \"\" to omit).")
-        val footer: String = "",
+        @YamlComment("Optional bottom line (leave empty \"\" to omit). Supports all `stats` placeholders, {label}, and {command}.")
+        private val footer: String = "",
     ) {
-        fun players(filler: SafeFiller, players: Long): String = filler.fill(this.players, "players" to players)
-        fun referrals(filler: SafeFiller, total: Long, completed: Long, pending: Long, removed: Long): String =
-            filler.fill(referrals, "total" to total, "completed" to completed, "pending" to pending, "removed" to removed)
-        fun online(filler: SafeFiller, active: Int, total: Int): String = filler.fill(online, "active" to active, "total" to total)
-        fun bonus(filler: SafeFiller, bonus: Long): String = filler.fill(this.bonus, "bonus" to bonus)
+        data class Values(
+            val players: Long,
+            val total: Long,
+            val completed: Long,
+            val pending: Long,
+            val removed: Long,
+            val activeOnline: Int,
+            val totalOnline: Int,
+            val bonus: Long,
+            val label: String = "",
+            val command: String = "",
+        ) {
+            internal fun fill(filler: SafeFiller, template: String, totalOverride: Number = total): String {
+                if (template.isBlank()) return ""
+                return filler.fillExcept(
+                    template,
+                    RAW_KEYS,
+                    "players" to players,
+                    "total" to totalOverride,
+                    "referrals_total" to total,
+                    "completed" to completed,
+                    "pending" to pending,
+                    "removed" to removed,
+                    "active" to activeOnline,
+                    "online_total" to totalOnline,
+                    "bonus" to bonus,
+                    "label" to label,
+                    "command" to sanitizeCommand(command),
+                )
+            }
+
+            companion object {
+                private val RAW_KEYS = setOf("command")
+            }
+        }
+
+        fun header(filler: SafeFiller, values: Values): String = values.fill(filler, header)
+        fun players(filler: SafeFiller, values: Values): String = values.fill(filler, players)
+        fun referrals(filler: SafeFiller, values: Values): String = values.fill(filler, referrals)
+        fun online(filler: SafeFiller, values: Values): String = values.fill(filler, online, totalOverride = values.totalOnline)
+        fun bonus(filler: SafeFiller, values: Values): String = values.fill(filler, bonus)
+        fun footer(filler: SafeFiller, values: Values): String = values.fill(filler, footer)
     }
 
     @Serializable
@@ -476,28 +664,50 @@ data class MessageConfig(
         @SerialName("not-removed")
         @YamlComment("Placeholders: {player}")
         private val notRemoved: String = "{player}'s referral is not removed.",
-        val empty: String = "&7Nothing logged.",
+        @YamlComment("Supports all `log` header placeholders.")
+        private val empty: String = "&7Nothing logged.",
         @SerialName("bad-address")
         @YamlComment("Placeholders: {address}")
         private val badAddress: String = "{address} is not an address.",
         val disabled: String = "&7Logging is off in the configuration, so nothing new is recorded.",
-        @YamlComment("Optional bottom line (leave empty \"\" to omit).")
-        val footer: String = "",
+        @YamlComment("Optional bottom line (leave empty \"\" to omit). Supports all `log` header placeholders, including {command} and page buttons.")
+        private val footer: String = "",
     ) {
-        fun playerHeader(filler: SafeFiller, player: String, page: PageMeta, command: String): String =
-            filler.fillPage(playerHeader, page, command, "player" to player)
-        fun ipHeader(filler: SafeFiller, address: String, page: PageMeta, command: String): String =
-            filler.fillPage(ipHeader, page, command, "address" to address)
-        fun altsHeader(filler: SafeFiller, player: String, page: PageMeta, command: String): String =
-            filler.fillPage(altsHeader, page, command, "player" to player)
-        fun playerEntry(filler: SafeFiller, address: String, first: String, last: String): String =
-            filler.fill(playerEntry, "address" to address, "first" to first, "last" to last)
-        fun accountEntry(filler: SafeFiller, player: String, last: String, status: String): String =
-            filler.fillExcept(accountEntry, rawKeys = setOf("status"), "player" to player, "last" to last, "status" to status)
-        fun altEntry(filler: SafeFiller, player: String, last: String, status: String, addresses: String): String =
-            filler.fillExcept(altEntry, rawKeys = setOf("status"), "player" to player, "last" to last, "status" to status, "addresses" to addresses)
-        fun referral(filler: SafeFiller, status: String): String =
-            filler.fillExcept(referral, rawKeys = setOf("status"), "status" to status)
+        data class Context(
+            val page: PageMeta,
+            val label: String = "",
+            val command: String = "",
+            val player: String = "",
+            val address: String = "",
+        ) {
+            internal fun fill(filler: SafeFiller, template: String, rawKeys: Set<String> = emptySet(), vararg extra: Pair<String, Any?>): String {
+                if (template.isBlank()) return ""
+                return filler.fillPageExcept(
+                    template,
+                    rawKeys,
+                    page,
+                    command,
+                    "label" to label,
+                    "player" to player,
+                    "address" to address,
+                    *extra,
+                )
+            }
+        }
+
+        fun playerHeader(filler: SafeFiller, context: Context): String = context.fill(filler, playerHeader)
+        fun ipHeader(filler: SafeFiller, context: Context): String = context.fill(filler, ipHeader)
+        fun altsHeader(filler: SafeFiller, context: Context): String = context.fill(filler, altsHeader)
+        fun playerEntry(filler: SafeFiller, address: String, first: String, last: String, context: Context): String =
+            context.fill(filler, playerEntry, extra = arrayOf("address" to address, "first" to first, "last" to last))
+        fun accountEntry(filler: SafeFiller, player: String, last: String, status: String, context: Context): String =
+            context.fill(filler, accountEntry, rawKeys = setOf("status"), "player" to player, "last" to last, "status" to status)
+        fun altEntry(filler: SafeFiller, player: String, last: String, status: String, addresses: String, context: Context): String =
+            context.fill(filler, altEntry, rawKeys = setOf("status"), "player" to player, "last" to last, "status" to status, "addresses" to addresses)
+        fun referral(filler: SafeFiller, status: String, context: Context): String =
+            context.fill(filler, referral, rawKeys = setOf("status"), "status" to status)
+        fun empty(filler: SafeFiller, context: Context): String = context.fill(filler, empty)
+        fun footer(filler: SafeFiller, context: Context): String = context.fill(filler, footer)
         fun statusOpen(filler: SafeFiller, done: String, required: String): String =
             filler.fill(statusOpen, "done" to done, "required" to required)
         fun statusDone(filler: SafeFiller, time: String, played: String): String =

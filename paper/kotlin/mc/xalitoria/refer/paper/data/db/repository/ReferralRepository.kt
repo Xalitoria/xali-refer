@@ -355,9 +355,13 @@ object ReferralRepository {
 
     private fun names(uuids: Collection<UUID>): Map<UUID, String> {
         if (uuids.isEmpty()) return emptyMap()
-        return PlayerTable.selectAll()
-            .where { PlayerTable.uuid inList uuids.distinct().map { it.toKotlinUuid() } }
-            .associate { it[PlayerTable.uuid].toJavaUuid() to it[PlayerTable.name] }
+        val result = HashMap<UUID, String>()
+        for (chunk in uuids.distinct().chunked(500)) {
+            PlayerTable.selectAll()
+                .where { PlayerTable.uuid inList chunk.map { it.toKotlinUuid() } }
+                .forEach { result[it[PlayerTable.uuid].toJavaUuid()] = it[PlayerTable.name] }
+        }
+        return result
     }
 
     /** [standings] with a total above 0, most first. Equal totals get the place of the first of them, then the next place skips the others. */

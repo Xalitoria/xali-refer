@@ -209,7 +209,8 @@ class MenuHook(private val plugin: XaliRefer) {
     private class ShareAddressAction(private val plugin: XaliRefer) : Action {
         override fun run(ctx: MenuContext) {
             val address = "${ctx.player.name}.${plugin.config.data.domain}"
-            ctx.player send plugin.messages.info.addressCopy(plugin.service.filler(), address)
+            val rendered = plugin.messages.info.addressCopy(plugin.service.filler(), address, ctx.player.name, "xalirefer", "xalirefer ip")
+            if (rendered.isNotBlank()) ctx.player send rendered
         }
     }
 

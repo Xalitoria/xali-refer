@@ -383,7 +383,7 @@ follow these optional steps if you want to adopt the new 0.7.0 features:
 1. **Replace both jars**: install `xali-refer-0.7.0-paper.jar` on Paper/Folia servers and `xali-refer-0.7.0-velocity.jar` on Velocity.
 2. **Permissions (optional)**: grant `xalirefer.vanish.bypass` to senior staff who should see vanished players in `/refer admin online`, `/refer admin stats`, `%xrefer_online_active%`, and tab completions (PremiumVanish/SuperVanish `canSee` permissions already work automatically).
 3. **Config (`plugins/XaliRefer/config.yml`)**: existing files load cleanly with defaults (`menu.enabled: true`, `menu.open-on-root: false`, `redis.enable: false`, `webhooks.*.enabled: false`). Add `menu`, `redis`, or `webhooks` blocks only if you want to customize or enable them (or rename `config.yml` and reload to inspect all newly commented defaults).
-4. **Language (`plugins/XaliRefer/language/en-us.yml`)**: existing language files keep working (any missing new keys automatically use defaults). To customize messages for `/refer admin online`, `pending`, `stats`, `set`, `setbonus`, `reset`, `menus`, or click-to-copy share text, rename your language file to generate a reference copy and copy over any new keys you want to edit.
+4. **Language (`plugins/XaliRefer/language/en-us.yml`)**: existing language files keep working (any missing new keys automatically use defaults). `commands.adminHelp` was renamed to `commands.admin-help` so every message key is kebab-case; rename that key if you customized it. To customize messages for `/refer admin online`, `pending`, `stats`, `set`, `setbonus`, `reset`, `menus`, or click-to-copy share text, rename your language file to generate a reference copy and copy over any new keys you want to edit.
 5. **XaliMenu (optional)**: if XaliMenu is installed, `plugins/XaliRefer/menus/refer.conf` and `top.conf` are written automatically on first start. Set `menu.open-on-root: true` if you want `/refer` to open the GUI directly instead of chat info.
 
 ### Upgrading from the first XaliRefer
@@ -432,7 +432,7 @@ user $ scripts/xali test refer
 | `ReferralStore` (`refer/paper`) | Referral rules against SQLite: lock-in/switching, self-referral prevention, playtime addition, single completion, standings, period leaderboards, batched `infos`, `pending`, `setBonusAndStanding`, `deleteReferral`, `stats`, removing and restoring. |
 | `AddressLog` (`refer/paper`) | Address log against SQLite: one row per player and address, alts across shared addresses, IPv6 spelling. |
 | `ReferralAddress` (`refer/paper`) | Subdomain parsing, placeholder progress and referrer formatting, and weighted raffle draw. |
-| `ConfigFile` (`refer/paper`) | Defaults (including menu, redis, webhooks), validation errors, and YAML round-trip. |
+| `ConfigFile` (`refer/paper`) | Defaults (including menu, redis, webhooks), validation errors, YAML round-trip, and kebab-case enforcement across all config and message keys. |
 
 ## See also
 

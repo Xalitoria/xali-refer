@@ -43,6 +43,7 @@ data class MessageConfig(
             &d/{0} &rlist [page] &7- the players you referred and how far they are
             &d/{0} &rmenu [top] &7- open the referral menu
         """.trimIndent(),
+        @SerialName("admin-help")
         private val adminHelp: String = """
             &d/{0} &radmin online [all|by <referrer>] [page] &7- online players currently using referrals
             &d/{0} &radmin pending [page] &7- open referrals across the database

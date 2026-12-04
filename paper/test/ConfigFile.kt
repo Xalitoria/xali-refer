@@ -2,6 +2,8 @@ import com.xalitoria.util.message.TimeWords
 import com.xalitoria.util.config.DatabaseType
 import com.xalitoria.util.config.YamlFile
 import com.xalitoria.util.config.databaseType
+import kotlinx.serialization.descriptors.SerialDescriptor
+import kotlinx.serialization.descriptors.StructureKind
 import mc.xalitoria.refer.paper.data.config.MainConfig
 import mc.xalitoria.refer.paper.data.config.MessageConfig
 import java.nio.file.Files
@@ -66,9 +68,31 @@ class ConfigFile {
         again.load()
         assertEquals(10_800, again.data.playtime.requirement().inWholeSeconds)
 
-        val messages = YamlFile(dir.resolve("en-us.yml"), MessageConfig.serializer(), ::MessageConfig)
+        val messages = YamlFile(dir.resolve("en-us.yml"), MessageConfig.serializer(), ::MessageConfig, MainConfig.YAML)
         messages.load()
         assertEquals("1 hour 5 minutes", messages.data.words.duration(3900))
+        val msgText = Files.readString(dir.resolve("en-us.yml"))
+        assertTrue("admin-help:" in msgText, msgText)
+    }
+
+    @Test
+    fun `every message and config key is kebab-case`() {
+        val kebab = Regex("^[a-z0-9]+(-[a-z0-9]+)*$")
+        val bad = mutableListOf<String>()
+
+        fun walk(descriptor: SerialDescriptor, path: String) {
+            if (descriptor.kind != StructureKind.CLASS) return
+            for (i in 0 until descriptor.elementsCount) {
+                val name = descriptor.getElementName(i)
+                val full = if (path.isEmpty()) name else "$path.$name"
+                if (!kebab.matches(name)) bad += full
+                walk(descriptor.getElementDescriptor(i), full)
+            }
+        }
+
+        walk(MessageConfig.serializer().descriptor, "messages")
+        walk(MainConfig.serializer().descriptor, "config")
+        assertTrue(bad.isEmpty(), "Non-kebab-case keys found: $bad")
     }
 
     @Test

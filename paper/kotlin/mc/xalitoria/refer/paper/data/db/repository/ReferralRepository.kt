@@ -10,7 +10,9 @@ import mc.xalitoria.refer.paper.data.model.Ranked
 import mc.xalitoria.refer.paper.data.model.Referral
 import mc.xalitoria.refer.paper.data.model.ReferralEntry
 import mc.xalitoria.refer.paper.data.model.ReferralInfo
+import mc.xalitoria.refer.paper.data.model.ReferralStats
 import mc.xalitoria.refer.paper.data.model.Standing
+import org.jetbrains.exposed.v1.core.JoinType
 import org.jetbrains.exposed.v1.core.ResultRow
 import org.jetbrains.exposed.v1.core.SortOrder
 import org.jetbrains.exposed.v1.core.and
@@ -23,7 +25,9 @@ import org.jetbrains.exposed.v1.core.isNull
 import org.jetbrains.exposed.v1.core.less
 import org.jetbrains.exposed.v1.core.neq
 import org.jetbrains.exposed.v1.core.plus
+import org.jetbrains.exposed.v1.core.sum
 import org.jetbrains.exposed.v1.jdbc.JdbcTransaction
+import org.jetbrains.exposed.v1.jdbc.deleteWhere
 import org.jetbrains.exposed.v1.jdbc.insertIgnore
 import org.jetbrains.exposed.v1.jdbc.select
 import org.jetbrains.exposed.v1.jdbc.selectAll
@@ -108,12 +112,29 @@ object ReferralRepository {
         ReferralTable.selectAll().where { ReferralTable.referred eq referred.toKotlinUuid() }.singleOrNull()?.toReferral()
     }
 
-    /** The referral of [referred] paired with the referrer's latest name, or null when not referred. */
+    /** The referral of [referred] paired with the referrer's latest name in a single JOIN query, or null when not referred. */
     suspend fun info(referred: UUID): ReferralInfo? = dbTransaction {
-        val referral = ReferralTable.selectAll().where { ReferralTable.referred eq referred.toKotlinUuid() }.singleOrNull()?.toReferral()
-            ?: return@dbTransaction null
-        val referrerName = PlayerTable.selectAll().where { PlayerTable.uuid eq referral.referrer.toKotlinUuid() }.singleOrNull()?.get(PlayerTable.name) ?: "?"
-        ReferralInfo(referral, referrerName)
+        ReferralTable
+            .join(PlayerTable, JoinType.LEFT, additionalConstraint = { ReferralTable.referrer eq PlayerTable.uuid })
+            .selectAll()
+            .where { ReferralTable.referred eq referred.toKotlinUuid() }
+            .singleOrNull()
+            ?.let { row -> ReferralInfo(row.toReferral(), row.getOrNull(PlayerTable.name) ?: "?") }
+    }
+
+    /** Batched [info] lookup for many players in one JOIN query; players without a referral are omitted. */
+    suspend fun infos(referred: Collection<UUID>): Map<UUID, ReferralInfo> {
+        if (referred.isEmpty()) return emptyMap()
+        return dbTransaction {
+            ReferralTable
+                .join(PlayerTable, JoinType.LEFT, additionalConstraint = { ReferralTable.referrer eq PlayerTable.uuid })
+                .selectAll()
+                .where { ReferralTable.referred inList referred.distinct().map { it.toKotlinUuid() } }
+                .associate { row ->
+                    val ref = row.toReferral()
+                    ref.referred to ReferralInfo(ref, row.getOrNull(PlayerTable.name) ?: "?")
+                }
+        }
     }
 
     /** The referrals of the players [referred], by player; players without one are left out. Joins the transaction it is called in. */
@@ -164,6 +185,15 @@ object ReferralRepository {
         } == 1
     }
 
+    /** Permanently deletes the referral row for [referred] and returns what was deleted, or null if none existed. */
+    suspend fun deleteReferral(referred: UUID): Referral? = dbTransaction {
+        val id = referred.toKotlinUuid()
+        val existing = ReferralTable.selectAll().where { ReferralTable.referred eq id }.singleOrNull()?.toReferral()
+            ?: return@dbTransaction null
+        val deleted = ReferralTable.deleteWhere { ReferralTable.referred eq id }
+        if (deleted > 0) existing else null
+    }
+
     /** Referrals [referrer] got, newest first, [limit] of them from [offset]. */
     suspend fun byReferrer(referrer: UUID, offset: Long, limit: Int): List<ReferralEntry> = dbTransaction {
         val rows = ReferralTable.selectAll()
@@ -180,14 +210,50 @@ object ReferralRepository {
         ReferralTable.selectAll().where { ReferralTable.referrer eq referrer.toKotlinUuid() }.count()
     }
 
+    /** Open/pending referrals across the database, closest to completion first (highest playtime, then oldest). */
+    suspend fun pending(offset: Long, limit: Int): List<ReferralEntry> = dbTransaction {
+        val rows = ReferralTable.selectAll()
+            .where { (ReferralTable.referrer neq ReferralTable.referred) and ReferralTable.redeemed.isNull() and ReferralTable.removed.isNull() }
+            .orderBy(ReferralTable.playtime to SortOrder.DESC, ReferralTable.created to SortOrder.ASC)
+            .limit(limit).offset(offset)
+            .map { it.toReferral() }
+        val names = names(rows.flatMap { listOf(it.referred, it.referrer) })
+        rows.map { ReferralEntry(it, names[it.referred] ?: "?", names[it.referrer] ?: "?") }
+    }
+
+    /** Total open/pending referrals across the database. */
+    suspend fun countPending(): Long = dbTransaction {
+        ReferralTable.selectAll()
+            .where { (ReferralTable.referrer neq ReferralTable.referred) and ReferralTable.redeemed.isNull() and ReferralTable.removed.isNull() }
+            .count()
+    }
+
     /** Referrals of [referrer] that are still being played for. */
     suspend fun pendingCount(referrer: UUID): Int = dbTransaction {
-        ReferralTable.selectAll().where { (ReferralTable.referrer eq referrer.toKotlinUuid()) and ReferralTable.redeemed.isNull() and ReferralTable.removed.isNull() }.count().toInt()
+        ReferralTable.selectAll().where {
+            (ReferralTable.referrer eq referrer.toKotlinUuid()) and
+                (ReferralTable.referred neq ReferralTable.referrer) and
+                ReferralTable.redeemed.isNull() and
+                ReferralTable.removed.isNull()
+        }.count().toInt()
     }
 
     /** Marks the referral of [referred] as told to the referrer. */
     suspend fun markAnnounced(referred: UUID) {
         dbTransaction { ReferralTable.update({ ReferralTable.referred eq referred.toKotlinUuid() }) { it[announced] = true } }
+    }
+
+    /**
+     * Atomically claims the completion announcement for [referred]: returns `true` only if the referral is completed,
+     * not removed, and has not been announced yet, preventing duplicate messages between `arrive` and Redis delivery.
+     */
+    suspend fun claimAnnouncement(referred: UUID): Boolean = dbTransaction {
+        ReferralTable.update({
+            (ReferralTable.referred eq referred.toKotlinUuid()) and
+                ReferralTable.redeemed.isNotNull() and
+                ReferralTable.removed.isNull() and
+                (ReferralTable.announced eq false)
+        }) { it[announced] = true } == 1
     }
 
     /** The names of the players whose completed referrals [referrer] was not told about; marks them told. */
@@ -249,8 +315,43 @@ object ReferralRepository {
         standingOf(uuid, name)
     }
 
+    /** Sets the bonus of [uuid] directly to [amount] (may be negative or 0) and returns their updated [Standing]. */
+    suspend fun setBonusAndStanding(uuid: UUID, name: String, amount: Int): Standing = dbTransaction {
+        upsertPlayer(uuid, name)
+        val id = uuid.toKotlinUuid()
+        val updated = BonusTable.update({ BonusTable.player eq id }) { it[BonusTable.amount] = amount }
+        if (updated == 0) {
+            val inserted = BonusTable.insertIgnore {
+                it[player] = id
+                it[BonusTable.amount] = amount
+            }
+            if (inserted.insertedCount == 0) BonusTable.update({ BonusTable.player eq id }) { it[BonusTable.amount] = amount }
+        }
+        standingOf(uuid, name)
+    }
+
     /** Adds [amount] (negative to take) to the bonus of [uuid] and returns the new bonus. */
     suspend fun addBonus(uuid: UUID, name: String, amount: Int): Int = addBonusAndStanding(uuid, name, amount).bonus
+
+    /** Aggregate database counts in one transaction. */
+    suspend fun stats(): ReferralStats = dbTransaction {
+        val players = PlayerTable.selectAll().count()
+        val valid = ReferralTable.referrer neq ReferralTable.referred
+        val total = ReferralTable.selectAll().where { valid }.count()
+        val completed = ReferralTable.selectAll().where { valid and ReferralTable.redeemed.isNotNull() and ReferralTable.removed.isNull() }.count()
+        val pending = ReferralTable.selectAll().where { valid and ReferralTable.redeemed.isNull() and ReferralTable.removed.isNull() }.count()
+        val removed = ReferralTable.selectAll().where { valid and ReferralTable.removed.isNotNull() }.count()
+        val bonusSumExpr = BonusTable.amount.sum()
+        val totalBonus = BonusTable.select(bonusSumExpr).singleOrNull()?.get(bonusSumExpr)?.toLong() ?: 0L
+        ReferralStats(
+            players = players,
+            totalReferrals = total,
+            completed = completed,
+            pending = pending,
+            removed = removed,
+            totalBonus = totalBonus,
+        )
+    }
 
     private fun names(uuids: Collection<UUID>): Map<UUID, String> {
         if (uuids.isEmpty()) return emptyMap()

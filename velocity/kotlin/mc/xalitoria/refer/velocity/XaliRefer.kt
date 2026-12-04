@@ -7,15 +7,15 @@ import com.velocitypowered.api.proxy.ProxyServer
 import com.velocitypowered.api.proxy.messages.MinecraftChannelIdentifier
 import com.xalitoria.refer.protocol.Joined
 import com.xalitoria.refer.protocol.Protocol
+import com.xalitoria.util.velocity.forwardingSecret
 import org.slf4j.Logger
 import java.nio.file.Path
 import kotlin.io.path.createDirectories
-import kotlin.io.path.readText
 
 /**
  * The proxy end of XaliRefer. The proxy is the only one that knows which address a player typed to connect (the servers
  * behind it see the proxy's), so when a player comes onto the network it tells the server they land on, signed with the
- * forwarding secret from velocity.toml. The server decides what the address means.
+ * forwarding secret from velocity.toml (via `util/velocity`'s [forwardingSecret]). The server decides what the address means.
  *
  * It tells a server once per visit to the network, not each time the player changes server.
  */
@@ -25,29 +25,16 @@ class XaliRefer(
     private val dataDirectory: Path,
     /** The loader Velocity knows as the plugin, which listeners are registered with. */
     private val plugin: Any,
+    private val environment: (String) -> String? = System::getenv,
 ) : Runnable, AutoCloseable {
     private val channel = MinecraftChannelIdentifier.from(Protocol.CHANNEL)
 
-    /**
-     * The forwarding secret, found the way Velocity finds it: `VELOCITY_FORWARDING_SECRET`, else the file named by
-     * `forwarding-secret-file` in velocity.toml (`forwarding.secret` when unset). The API doesn't expose it.
-     */
+    /** The forwarding secret shared with Paper servers behind this proxy. */
     private var secret: String? = null
 
     override fun run() {
         dataDirectory.createDirectories()
-        val root = dataDirectory.toAbsolutePath().parent.parent // plugins/<id> sits under the folder holding velocity.toml
-        secret = runCatching { System.getenv("VELOCITY_FORWARDING_SECRET") }.getOrNull()
-        if (secret == null) secret = try {
-            val file = secretFileRegex
-                .find(root.resolve("velocity.toml").readText())
-                ?.groupValues?.getOrNull(1)
-                ?: "forwarding.secret"
-            root.resolve(file).readText().takeIf { it.isNotBlank() }
-        } catch (e: Exception) {
-            logger.error("Could not read the forwarding secret", e)
-            null
-        }
+        secret = forwardingSecret(dataDirectory, environment)
         if (secret == null) logger.error("Could not read the forwarding secret, so no referral will be relayed")
 
         proxy.channelRegistrar.register(channel)
@@ -77,9 +64,5 @@ class XaliRefer(
         // A client can send on any channel, and what it sends here would be taken as the proxy's own by the server
         // behind it, so nothing a player sends here goes anywhere. The secret would stop a forgery anyway.
         event.result = PluginMessageEvent.ForwardResult.handled()
-    }
-
-    companion object {
-        private val secretFileRegex = Regex("""(?m)^\s*forwarding-secret-file\s*=\s*"([^"]*)"""")
     }
 }

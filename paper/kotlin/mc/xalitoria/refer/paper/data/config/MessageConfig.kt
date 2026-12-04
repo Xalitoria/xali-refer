@@ -2,9 +2,10 @@ package mc.xalitoria.refer.paper.data.config
 
 import com.charleskorn.kaml.YamlComment
 import com.xalitoria.util.message.TimeWords
-import com.xalitoria.util.time.Period
 import com.xalitoria.util.message.formatArgs
+import com.xalitoria.util.message.verbatim
 import com.xalitoria.util.serial.message.State
+import com.xalitoria.util.time.Period
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
@@ -40,12 +41,20 @@ data class MessageConfig(
             &d/{0} &rip &7- the address to share
             &d/{0} &rtop [day|week|month|year|rolling_day|rolling_week|rolling_month|rolling_year|all] [page] &7- who referred the most players
             &d/{0} &rlist [page] &7- the players you referred and how far they are
+            &d/{0} &rmenu [top] &7- open the referral menu
         """.trimIndent(),
         private val adminHelp: String = """
+            &d/{0} &radmin online [all|by <referrer>] [page] &7- online players currently using referrals
+            &d/{0} &radmin pending [page] &7- open referrals across the database
+            &d/{0} &radmin stats &7- server referral summary
             &d/{0} &radmin give|take <player> [amount] &7- change a player's bonus referrals
+            &d/{0} &radmin setbonus <player> <amount> &7- set a player's bonus referrals directly
+            &d/{0} &radmin set <player> <referrer> &7- assign or switch a player's referral
             &d/{0} &radmin redeem <player> &7- complete a player's referral now
+            &d/{0} &radmin reset <player> &7- delete a player's referral record
             &d/{0} &radmin list <player> [page] &7- a player's referrals
-            &d/{0} &radmin raffle &7- draw a player, with a ticket for every referral
+            &d/{0} &radmin raffle [period] &7- draw a player, with a ticket for every referral
+            &d/{0} &radmin menus reset [menu] &7- restore shipped XaliMenu files
             &d/{0} &radmin log player|alts <player> [page] &7- the addresses a player joined from, and the accounts sharing them
             &d/{0} &radmin log ip <address> [page] &7- the accounts that joined from an address (quote an IPv6 one)
             &d/{0} &radmin log remove|restore <player> &7- take a player's referral out of the count, or put it back
@@ -56,15 +65,17 @@ data class MessageConfig(
         private val reloadFailed: String = "The configuration was not reloaded: {0}",
         @YamlComment("Said when /<command> admin debug turns the debug log on or off.")
         val debug: State = State("Debug logging is on.", "Debug logging is off."),
+        @SerialName("menu-unavailable")
+        val menuUnavailable: String = "The referral menu is unavailable (XaliMenu is not installed or menu.enabled is false).",
         @SerialName("unexpected-error")
         val unexpectedError: String = "An unexpected error occurred. Please try again.",
     ) {
-        fun playerNotFound(name: String): String = playerNotFound.formatArgs(name)
-        fun notANumber(text: String): String = notANumber.formatArgs(text)
-        fun usage(text: String): String = usage.formatArgs(text)
+        fun playerNotFound(name: String): String = playerNotFound.formatArgs(name.verbatim())
+        fun notANumber(text: String): String = notANumber.formatArgs(text.verbatim())
+        fun usage(text: String): String = usage.formatArgs(text.verbatim())
         fun help(label: String, admin: Boolean): String =
             help.formatArgs(label) + if (admin) "\n" + adminHelp.formatArgs(label) else ""
-        fun reloadFailed(reason: String): String = reloadFailed.formatArgs(reason)
+        fun reloadFailed(reason: String): String = reloadFailed.formatArgs(reason.verbatim())
     }
 
     @Serializable
@@ -89,21 +100,25 @@ data class MessageConfig(
         @SerialName("completed-while-away")
         private val completedWhileAway: String = "$HEAD &aWhile you were away &f{0} &areferrals were redeemed: &f{1}",
     ) {
-        fun joined(referrer: String, requirement: String): String = joined.formatArgs(referrer, requirement)
-        fun joinedLocked(referrer: String, requirement: String): String = joinedLocked.formatArgs(referrer, requirement)
-        fun switched(referrer: String, requirement: String): String = switched.formatArgs(referrer, requirement)
-        fun unknownReferrer(name: String): String = unknownReferrer.formatArgs(name)
+        fun joined(referrer: String, requirement: String): String = joined.formatArgs(referrer.verbatim(), requirement)
+        fun joinedLocked(referrer: String, requirement: String): String = joinedLocked.formatArgs(referrer.verbatim(), requirement)
+        fun switched(referrer: String, requirement: String): String = switched.formatArgs(referrer.verbatim(), requirement)
+        fun unknownReferrer(name: String): String = unknownReferrer.formatArgs(name.verbatim())
         fun tooLate(window: String): String = tooLate.formatArgs(window)
-        fun locked(referrer: String): String = locked.formatArgs(referrer)
-        fun completed(referrer: String): String = completed.formatArgs(referrer)
-        fun completedReferrer(player: String, total: String): String = completedReferrer.formatArgs(player, total)
-        fun completedWhileAway(count: Int, players: String): String = completedWhileAway.formatArgs(count, players)
+        fun locked(referrer: String): String = locked.formatArgs(referrer.verbatim())
+        fun completed(referrer: String): String = completed.formatArgs(referrer.verbatim())
+        fun completedReferrer(player: String, total: String): String = completedReferrer.formatArgs(player.verbatim(), total)
+        fun completedWhileAway(count: Int, players: String): String = completedWhileAway.formatArgs(count, players.verbatim())
     }
 
     @Serializable
     data class Info(
         private val header: String = "$HEAD &d{0}",
         private val address: String = "&dAddress: &f{0}",
+        @SerialName("address-copy")
+        private val addressCopy: String = "$HEAD &dYour referral address: &f{0} &7(click to copy)",
+        @SerialName("address-copy-hover")
+        val addressCopyHover: String = "&eClick to copy your referral address",
         private val count: String = "&dReferrals: &f{0} &7({1} from players, {2} bonus)",
         private val position: String = "&dPosition: &f#{0}",
         @SerialName("pending-count")
@@ -154,13 +169,14 @@ data class MessageConfig(
         @SerialName("list-empty")
         val listEmpty: String = "&7No referrals.",
     ) {
-        fun header(name: String): String = header.formatArgs(name)
-        fun address(address: String): String = this.address.formatArgs(address)
+        fun header(name: String): String = header.formatArgs(name.verbatim())
+        fun address(address: String): String = this.address.formatArgs(address.verbatim())
+        fun addressCopy(address: String): String = addressCopy.formatArgs(address.verbatim())
         fun count(total: Int, referrals: Int, bonus: Int): String = count.formatArgs(total, referrals, bonus)
         fun position(position: Int): String = this.position.formatArgs(position)
         fun pendingCount(count: Int): String = pendingCount.formatArgs(count)
-        fun progress(referrer: String, done: String, required: String): String = progress.formatArgs(referrer, done, required)
-        fun referralDone(referrer: String): String = referralDone.formatArgs(referrer)
+        fun progress(referrer: String, done: String, required: String): String = progress.formatArgs(referrer.verbatim(), done, required)
+        fun referralDone(referrer: String): String = referralDone.formatArgs(referrer.verbatim())
         fun topHeader(page: Int, pages: Int): String = topHeader.formatArgs(page, pages)
 
         /** The heading of the board of [period]; all of time has [topHeader]. */
@@ -179,9 +195,9 @@ data class MessageConfig(
             Period.ROLLING_YEAR -> periodRollingYear
             Period.ALL -> periodAll
         }
-        fun topEntry(position: Int, name: String, count: Int): String = topEntry.formatArgs(position, name, count)
-        fun listHeader(name: String, page: Int, pages: Int): String = listHeader.formatArgs(name, page, pages)
-        fun listEntry(name: String, status: String): String = listEntry.formatArgs(name, status)
+        fun topEntry(position: Int, name: String, count: Int): String = topEntry.formatArgs(position, name.verbatim(), count)
+        fun listHeader(name: String, page: Int, pages: Int): String = listHeader.formatArgs(name.verbatim(), page, pages)
+        fun listEntry(name: String, status: String): String = listEntry.formatArgs(name.verbatim(), status)
         fun listProgress(done: String, required: String): String = listProgress.formatArgs(done, required)
     }
 
@@ -189,24 +205,105 @@ data class MessageConfig(
     data class Admin(
         private val given: String = "&aGave {0} &f{1}&a bonus referrals. They have &f{2}&a.",
         private val taken: String = "&aTook &f{1}&a bonus referrals from {0}. They have &f{2}&a.",
+        @SerialName("bonus-set")
+        private val bonusSet: String = "&aSet {0}'s bonus referrals to &f{1}&a (total &f{2}&a).",
         private val redeemed: String = "&aCompleted the referral of {0}.",
         @SerialName("not-referred")
         private val notReferred: String = "&c{0} has no referral to complete.",
         @SerialName("already-redeemed")
         private val alreadyRedeemed: String = "&c{0}'s referral is complete already.",
         private val raffle: String = "&bThe winner of the raffle is &d{0}&b!",
+        @SerialName("raffle-period")
+        private val rafflePeriod: String = "&bThe winner of the raffle ({0}) is &d{1}&b!",
         @SerialName("referral-removed")
         private val referralRemoved: String = "&c{0}'s referral is removed from the count. Restore it first.",
         @SerialName("no-winner")
         val noWinner: String = "&cNo one has a referral to draw.",
+        @SerialName("online-header")
+        private val onlineHeader: String = "$HEAD &dOnline active referrals &7({2} online, {0}/{1})",
+        @SerialName("online-all-header")
+        private val onlineAllHeader: String = "$HEAD &dOnline referred players &7({2} online, {0}/{1})",
+        @SerialName("online-by-header")
+        private val onlineByHeader: String = "$HEAD &dOnline referrals for {0} &7({3} online, {1}/{2})",
+        @SerialName("online-entry-open")
+        private val onlineEntryOpen: String = "  &f{0} &7-> &d{1} &7- &e{2}/{3} &7({4}%)",
+        @SerialName("online-entry-done")
+        private val onlineEntryDone: String = "  &f{0} &7-> &d{1} &7- &aDone",
+        @SerialName("online-entry-removed")
+        private val onlineEntryRemoved: String = "  &f{0} &7-> &d{1} &7- &cNot counted",
+        @SerialName("online-empty")
+        val onlineEmpty: String = "&7No online players match.",
+        @SerialName("pending-header")
+        private val pendingHeader: String = "$HEAD &dPending referrals &7({2} total, {0}/{1})",
+        @SerialName("pending-entry")
+        private val pendingEntry: String = "  &f{0} &7-> &d{1} &7- &e{2}/{3} &7({4}%)",
+        @SerialName("pending-empty")
+        val pendingEmpty: String = "&7There are no pending referrals.",
+        @SerialName("set-created")
+        private val setCreated: String = "&aSet {0}'s referrer to &f{1}&a.",
+        @SerialName("set-switched")
+        private val setSwitched: String = "&aSwitched {0}'s referrer to &f{1}&a (playtime reset to 0).",
+        @SerialName("set-same")
+        private val setSame: String = "&c{0} is already referred by {1}.",
+        @SerialName("set-self")
+        val setSelf: String = "&cA player cannot be referred by themselves.",
+        @SerialName("reset-done")
+        private val resetDone: String = "&aReset {0}'s referral record.",
+        @SerialName("reset-none")
+        private val resetNone: String = "&c{0} has no referral record to reset.",
+        @SerialName("stats-header")
+        val statsHeader: String = "$HEAD &dReferral Statistics",
+        @SerialName("stats-players")
+        private val statsPlayers: String = "&dPlayers seen: &f{0}",
+        @SerialName("stats-referrals")
+        private val statsReferrals: String = "&dReferrals: &f{0} &7(&a{1} completed&7, &e{2} pending&7, &c{3} removed&7)",
+        @SerialName("stats-online")
+        private val statsOnline: String = "&dOnline active referrals: &f{0} &7({1} total online referred)",
+        @SerialName("stats-bonus")
+        private val statsBonus: String = "&dNet bonus referrals: &f{0}",
+        @SerialName("menus-unavailable")
+        val menusUnavailable: String = "&cXaliMenu is not installed or menu.enabled is false.",
+        @SerialName("menus-reset")
+        private val menusReset: String = "&aRestored shipped menus: &f{0} &7(previous files backed up as .conf.bak).",
+        @SerialName("menus-up-to-date")
+        val menusUpToDate: String = "&aShipped menus already match the defaults.",
+        @SerialName("menus-unknown")
+        private val menusUnknown: String = "&cUnknown shipped menu '{0}'. Available: {1}",
     ) {
-        fun given(player: String, amount: Int, total: Int): String = given.formatArgs(player, amount, total)
-        fun taken(player: String, amount: Int, total: Int): String = taken.formatArgs(player, amount, total)
-        fun redeemed(player: String): String = redeemed.formatArgs(player)
-        fun referralRemoved(player: String): String = referralRemoved.formatArgs(player)
-        fun notReferred(player: String): String = notReferred.formatArgs(player)
-        fun alreadyRedeemed(player: String): String = alreadyRedeemed.formatArgs(player)
-        fun raffle(player: String): String = raffle.formatArgs(player)
+        fun given(player: String, amount: Int, total: Int): String = given.formatArgs(player.verbatim(), amount, total)
+        fun taken(player: String, amount: Int, total: Int): String = taken.formatArgs(player.verbatim(), amount, total)
+        fun bonusSet(player: String, amount: Int, total: Int): String = bonusSet.formatArgs(player.verbatim(), amount, total)
+        fun redeemed(player: String): String = redeemed.formatArgs(player.verbatim())
+        fun referralRemoved(player: String): String = referralRemoved.formatArgs(player.verbatim())
+        fun notReferred(player: String): String = notReferred.formatArgs(player.verbatim())
+        fun alreadyRedeemed(player: String): String = alreadyRedeemed.formatArgs(player.verbatim())
+        fun raffle(player: String): String = raffle.formatArgs(player.verbatim())
+        fun rafflePeriod(period: String, player: String): String = rafflePeriod.formatArgs(period, player.verbatim())
+        fun onlineHeader(page: Int, pages: Int, count: Int): String = onlineHeader.formatArgs(page, pages, count)
+        fun onlineAllHeader(page: Int, pages: Int, count: Int): String = onlineAllHeader.formatArgs(page, pages, count)
+        fun onlineByHeader(referrer: String, page: Int, pages: Int, count: Int): String =
+            onlineByHeader.formatArgs(referrer.verbatim(), page, pages, count)
+        fun onlineEntryOpen(player: String, referrer: String, done: String, required: String, percent: Int): String =
+            onlineEntryOpen.formatArgs(player.verbatim(), referrer.verbatim(), done, required, percent)
+        fun onlineEntryDone(player: String, referrer: String): String =
+            onlineEntryDone.formatArgs(player.verbatim(), referrer.verbatim())
+        fun onlineEntryRemoved(player: String, referrer: String): String =
+            onlineEntryRemoved.formatArgs(player.verbatim(), referrer.verbatim())
+        fun pendingHeader(page: Int, pages: Int, count: Long): String = pendingHeader.formatArgs(page, pages, count)
+        fun pendingEntry(player: String, referrer: String, done: String, required: String, percent: Int): String =
+            pendingEntry.formatArgs(player.verbatim(), referrer.verbatim(), done, required, percent)
+        fun setCreated(player: String, referrer: String): String = setCreated.formatArgs(player.verbatim(), referrer.verbatim())
+        fun setSwitched(player: String, referrer: String): String = setSwitched.formatArgs(player.verbatim(), referrer.verbatim())
+        fun setSame(player: String, referrer: String): String = setSame.formatArgs(player.verbatim(), referrer.verbatim())
+        fun resetDone(player: String): String = resetDone.formatArgs(player.verbatim())
+        fun resetNone(player: String): String = resetNone.formatArgs(player.verbatim())
+        fun statsPlayers(players: Long): String = statsPlayers.formatArgs(players)
+        fun statsReferrals(total: Long, completed: Long, pending: Long, removed: Long): String =
+            statsReferrals.formatArgs(total, completed, pending, removed)
+        fun statsOnline(active: Int, total: Int): String = statsOnline.formatArgs(active, total)
+        fun statsBonus(total: Long): String = statsBonus.formatArgs(total)
+        fun menusReset(names: String): String = menusReset.formatArgs(names.verbatim())
+        fun menusUnknown(name: String, available: String): String = menusUnknown.formatArgs(name.verbatim(), available)
     }
 
     /** `/refer admin log`. A time is written `yyyy-MM-dd HH:mm` in the server's time zone. */
@@ -245,20 +342,21 @@ data class MessageConfig(
         private val badAddress: String = "&c{0} is not an address.",
         val disabled: String = "&7Logging is off in the configuration, so nothing new is recorded.",
     ) {
-        fun playerHeader(name: String, page: Int, pages: Int): String = playerHeader.formatArgs(name, page, pages)
-        fun ipHeader(address: String, page: Int, pages: Int): String = ipHeader.formatArgs(address, page, pages)
-        fun altsHeader(name: String, page: Int, pages: Int): String = altsHeader.formatArgs(name, page, pages)
-        fun playerEntry(address: String, first: String, last: String): String = playerEntry.formatArgs(address, first, last)
-        fun accountEntry(name: String, last: String, status: String): String = accountEntry.formatArgs(name, last, status)
-        fun altEntry(name: String, last: String, status: String, addresses: String): String = altEntry.formatArgs(name, last, status, addresses)
+        fun playerHeader(name: String, page: Int, pages: Int): String = playerHeader.formatArgs(name.verbatim(), page, pages)
+        fun ipHeader(address: String, page: Int, pages: Int): String = ipHeader.formatArgs(address.verbatim(), page, pages)
+        fun altsHeader(name: String, page: Int, pages: Int): String = altsHeader.formatArgs(name.verbatim(), page, pages)
+        fun playerEntry(address: String, first: String, last: String): String = playerEntry.formatArgs(address.verbatim(), first, last)
+        fun accountEntry(name: String, last: String, status: String): String = accountEntry.formatArgs(name.verbatim(), last, status)
+        fun altEntry(name: String, last: String, status: String, addresses: String): String =
+            altEntry.formatArgs(name.verbatim(), last, status, addresses.verbatim())
         fun referral(status: String): String = referral.formatArgs(status)
         fun statusOpen(done: String, required: String): String = statusOpen.formatArgs(done, required)
         fun statusDone(time: String, played: String): String = statusDone.formatArgs(time, played)
-        fun statusRemoved(by: String, time: String): String = statusRemoved.formatArgs(by, time)
-        fun removed(player: String): String = removed.formatArgs(player)
-        fun restored(player: String): String = restored.formatArgs(player)
-        fun alreadyRemoved(player: String): String = alreadyRemoved.formatArgs(player)
-        fun notRemoved(player: String): String = notRemoved.formatArgs(player)
-        fun badAddress(text: String): String = badAddress.formatArgs(text)
+        fun statusRemoved(by: String, time: String): String = statusRemoved.formatArgs(by.verbatim(), time)
+        fun removed(player: String): String = removed.formatArgs(player.verbatim())
+        fun restored(player: String): String = restored.formatArgs(player.verbatim())
+        fun alreadyRemoved(player: String): String = alreadyRemoved.formatArgs(player.verbatim())
+        fun notRemoved(player: String): String = notRemoved.formatArgs(player.verbatim())
+        fun badAddress(text: String): String = badAddress.formatArgs(text.verbatim())
     }
 }

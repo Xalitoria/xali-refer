@@ -2,6 +2,7 @@ package mc.xalitoria.refer.paper.proxy
 
 import com.xalitoria.refer.protocol.Protocol
 import com.xalitoria.util.message.fail
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import mc.xalitoria.refer.paper.XaliRefer
 import mc.xalitoria.refer.paper.XaliRefer.Companion.debug
@@ -38,6 +39,8 @@ class ProxyLink(private val plugin: XaliRefer, private val secret: String) : Plu
         plugin.scope.launch {
             try {
                 plugin.service.refer(player, joined.host, firstPlayed)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 plugin.logger.fail("Failed to handle the referral of ${player.name}", e)
             }

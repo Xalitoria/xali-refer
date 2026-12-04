@@ -11,12 +11,13 @@ plugins {
 subprojects {
     // Named for the package of what the module holds, see the Packages section of the root README.
     group = when (name) {
+        "api" -> "net.xalitoria.refer"
         "common" -> "com.xalitoria.refer"
         "paper" -> "mc.xalitoria.refer.paper"
         "velocity" -> "mc.xalitoria.refer.velocity"
         else -> error("No group for $path")
     }
-    version = "0.6.0"
+    version = "0.7.0"
 }
 
 tasks.named("build") {
@@ -38,6 +39,10 @@ paper {
         // It counts the time a referred player has played; its API is used when this plugin enables.
         register("XaliPlaytime") { load = RelativeLoad.BEFORE; required = true }
         register("PlaceholderAPI") { load = RelativeLoad.BEFORE; required = false }
+        register("XaliMenu") { load = RelativeLoad.BEFORE; required = false }
+        register("PremiumVanish") { load = RelativeLoad.BEFORE; required = false }
+        register("SuperVanish") { load = RelativeLoad.BEFORE; required = false }
+        register("ConditionalEvents") { required = false }
     }
 }
 

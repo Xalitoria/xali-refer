@@ -24,6 +24,7 @@ data class Referral(
     val isRedeemed: Boolean get() = redeemed != null
     val isRemoved: Boolean get() = removed != null
     val isSelf: Boolean get() = referred == referrer
+    val isOpen: Boolean get() = !isRedeemed && !isRemoved && !isSelf
 }
 
 /** A player's own referral paired with their referrer's latest name. */
@@ -49,3 +50,30 @@ data class Sighting(val uuid: UUID, val name: String, val address: String, val f
  * looking for alts.
  */
 data class Account(val uuid: UUID, val name: String, val addresses: List<String>, val lastSeen: Long, val referral: Referral?)
+
+/** Aggregate database statistics for `/refer admin stats` and incoming webhooks. */
+data class ReferralStats(
+    val players: Long,
+    val totalReferrals: Long,
+    val completed: Long,
+    val pending: Long,
+    val removed: Long,
+    val totalBonus: Long,
+)
+
+/** An online player currently associated with a referral, paired with live progress. */
+data class OnlineEntry(
+    val uuid: UUID,
+    val name: String,
+    val referral: Referral,
+    val referrerName: String,
+    val progressMillis: Long,
+    val requiredMillis: Long,
+) {
+    val progressPercent: Int
+        get() = when {
+            referral.isRemoved -> 0
+            referral.isRedeemed -> 100
+            else -> ((progressMillis * 100) / requiredMillis.coerceAtLeast(1)).toInt().coerceIn(0, 100)
+        }
+}

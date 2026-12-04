@@ -333,4 +333,48 @@ class ReferralStore {
         assertEquals(listOf("Alice"), ReferralRepository.leaderboard(utc.window(Period.DAY, now)).map { it.standing.name })
         assertEquals(listOf("Alice", "Bob"), ReferralRepository.leaderboard(utc.window(Period.ROLLING_DAY, now)).map { it.standing.name })
     }
+
+    @Test
+    fun `batched infos, pending list, setBonusAndStanding, deleteReferral, and stats work accurately`() = run {
+        ReferralRepository.claim(bob, "Bob", alice, now = 1_000)
+        ReferralRepository.addPlaytime(bob, 60_000)
+        ReferralRepository.claim(carol, "Carol", alice, now = 2_000)
+        ReferralRepository.addPlaytime(carol, 120_000)
+        ReferralRepository.claim(dave, "Dave", alice, now = 3_000)
+        ReferralRepository.redeem(dave, now = 4_000)
+
+        // Batched infos returns all matching referrals in one query.
+        val infos = ReferralRepository.infos(listOf(bob, carol, dave, alice))
+        assertEquals(setOf(bob, carol, dave), infos.keys)
+        assertEquals("Alice", infos[bob]?.referrerName)
+
+        // Pending list is ordered by playtime descending (Carol 120s before Bob 60s).
+        assertEquals(2L, ReferralRepository.countPending())
+        val pending = ReferralRepository.pending(0, 10)
+        assertEquals(listOf("Carol", "Bob"), pending.map { it.referredName })
+
+        // setBonusAndStanding sets exact bonus (including negative and zero).
+        val setPos = ReferralRepository.setBonusAndStanding(alice, "Alice", 5)
+        assertEquals(5, setPos.bonus)
+        assertEquals(6, setPos.total)
+        val setNeg = ReferralRepository.setBonusAndStanding(alice, "Alice", -2)
+        assertEquals(-2, setNeg.bonus)
+        assertEquals(0, setNeg.total)
+
+        // Stats reflect exact counts across all tables.
+        val stats = ReferralRepository.stats()
+        assertEquals(4L, stats.players)
+        assertEquals(3L, stats.totalReferrals)
+        assertEquals(1L, stats.completed)
+        assertEquals(2L, stats.pending)
+        assertEquals(0L, stats.removed)
+        assertEquals(-2L, stats.totalBonus)
+
+        // deleteReferral permanently deletes the row.
+        val deleted = assertNotNull(ReferralRepository.deleteReferral(bob))
+        assertEquals(alice, deleted.referrer)
+        assertNull(ReferralRepository.get(bob))
+        assertNull(ReferralRepository.deleteReferral(bob))
+        assertEquals(1L, ReferralRepository.countPending())
+    }
 }

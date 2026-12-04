@@ -44,4 +44,4 @@ plugins {
 }
 
 rootProject.name = "refer"
-include("common", "paper", "velocity")
+include("api", "common", "paper", "velocity")

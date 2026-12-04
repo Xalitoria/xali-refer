@@ -21,6 +21,15 @@ class ConfigFile {
         assertEquals(["www", "play", "mc"], config.referral.reserved)
         assertEquals(DatabaseType.SQLITE, config.database.databaseType)
         assertEquals("xalirefer_", config.database.tablePrefix)
+        assertTrue(config.menu.enabled)
+        assertEquals("xalirefer:refer", config.menu.main)
+        assertEquals("xalirefer:top", config.menu.top)
+        assertEquals(false, config.menu.openOnRoot)
+        assertEquals("xalirefer", config.redis.prefix)
+        assertEquals(false, config.redis.enable)
+        assertEquals(false, config.webhooks.outgoing.enabled)
+        assertEquals(false, config.webhooks.incoming.enabled)
+        assertEquals(8194, config.webhooks.incoming.port)
     }
 
     @Test
@@ -37,6 +46,9 @@ class ConfigFile {
         assertTrue("playtime.requirement" in error.message!!, error.message)
         assertFailsWith<IllegalArgumentException> { MainConfig(playtime = MainConfig.Playtime(requirement = "-5m")).validate() }
         assertFailsWith<IllegalArgumentException> { MainConfig(playtime = MainConfig.Playtime(requirement = "0s")).validate() }
+        assertFailsWith<IllegalArgumentException> { MainConfig(leaderboard = MainConfig.Leaderboard(refresh = "0s")).validate() }
+        assertFailsWith<IllegalArgumentException> { MainConfig(webhooks = MainConfig.Webhooks(incoming = MainConfig.Webhooks.Incoming(port = 70000))).validate() }
+        assertFailsWith<IllegalArgumentException> { MainConfig(webhooks = MainConfig.Webhooks(outgoing = MainConfig.Webhooks.Outgoing(maxRetries = 11))).validate() }
     }
 
     @Test

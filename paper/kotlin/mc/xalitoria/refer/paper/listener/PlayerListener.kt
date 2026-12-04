@@ -1,6 +1,7 @@
 package mc.xalitoria.refer.paper.listener
 
 import com.xalitoria.util.message.fail
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import mc.xalitoria.refer.paper.XaliRefer
 import org.bukkit.event.EventHandler
@@ -36,6 +37,8 @@ class PlayerListener(private val plugin: XaliRefer) : Listener {
             try {
                 plugin.service.arrive(player, address)
                 if (host != null) plugin.service.refer(player, host, firstPlayed)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 plugin.logger.fail("Failed to load the referral of ${player.name}", e)
             }

@@ -377,4 +377,38 @@ class ReferralStore {
         assertNull(ReferralRepository.deleteReferral(bob))
         assertEquals(1L, ReferralRepository.countPending())
     }
+
+    @Test
+    fun `redeem guards expected referrer and minimum playtime against cross-server switch races`() = run {
+        assertEquals(Claim.Created, ReferralRepository.claim(bob, "Bob", alice, lockIn = false, now = 1_000L))
+        assertEquals(60_000L, ReferralRepository.addPlaytime(bob, 60_000L))
+        // Simulate another server switching Bob to Carol (resetting playtime to 0) right before Alice's server redeems.
+        assertEquals(Claim.Switched(alice), ReferralRepository.claim(bob, "Bob", carol, lockIn = false, now = 2_000L))
+        assertFalse(ReferralRepository.redeem(bob, now = 3_000L, expectedReferrer = alice, minPlaytimeMillis = 60_000L))
+        assertFalse(ReferralRepository.redeem(bob, now = 3_000L, expectedReferrer = carol, minPlaytimeMillis = 60_000L))
+        assertNull(ReferralRepository.get(bob)?.redeemed)
+        // Once Carol earns the required playtime, redeem succeeds for Carol.
+        assertEquals(60_000L, ReferralRepository.addPlaytime(bob, 60_000L))
+        assertTrue(ReferralRepository.redeem(bob, now = 4_000L, expectedReferrer = carol, minPlaytimeMillis = 60_000L))
+        assertEquals(carol, ReferralRepository.get(bob)?.referrer)
+    }
+
+    @Test
+    fun `player firstSeen persists across subsequent joins`() = run {
+        val fresh = UUID.randomUUID()
+        PlayerRepository.seen(fresh, "Newbie", now = 10_000L)
+        PlayerRepository.seen(fresh, "Newbie", now = 99_000L)
+        assertEquals(10_000L, PlayerRepository.firstSeen(fresh))
+    }
+
+    @Test
+    fun `weighted raffle draw handles sums exceeding Int MAX_VALUE without overflow`() {
+        val entries = listOf(
+            mc.xalitoria.refer.paper.data.model.Ranked(1, mc.xalitoria.refer.paper.data.model.Standing(alice, "Alice", 0, 1_500_000_000)),
+            mc.xalitoria.refer.paper.data.model.Ranked(2, mc.xalitoria.refer.paper.data.model.Standing(bob, "Bob", 0, 1_500_000_000)),
+        )
+        val winner = mc.xalitoria.refer.paper.service.ReferralService.draw(entries, kotlin.random.Random(42))
+        assertNotNull(winner)
+        assertTrue(winner.uuid == alice || winner.uuid == bob)
+    }
 }

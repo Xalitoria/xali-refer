@@ -292,7 +292,9 @@ class ReferralService(private val runtime: ReferRuntime) {
                 }
             } else {
                 val window = config.referral.window()
-                if (window.isPositive() && firstPlayed > 0 && System.currentTimeMillis() - firstPlayed > window.inWholeMilliseconds) {
+                val dbFirst = PlayerRepository.firstSeen(uuid) ?: 0L
+                val earliest = listOf(firstPlayed, dbFirst).filter { it > 0L }.minOrNull() ?: 0L
+                if (window.isPositive() && earliest > 0L && System.currentTimeMillis() - earliest > window.inWholeMilliseconds) {
                     sendIfPresent(player, msg.referral.tooLate(filler(), words(window.inWholeSeconds)))
                     return
                 }
@@ -722,7 +724,10 @@ class ReferralService(private val runtime: ReferRuntime) {
 
         return withContext(NonCancellable) {
             val now = System.currentTimeMillis()
-            if (!ReferralRepository.redeem(referred, now = now)) return@withContext CompleteOutcome.NotApplicable
+            val minPlaytime = if (source == "playtime") config.playtime.requirement().inWholeMilliseconds else null
+            if (!ReferralRepository.redeem(referred, now = now, expectedReferrer = referral.referrer, minPlaytimeMillis = minPlaytime)) {
+                return@withContext CompleteOutcome.NotApplicable
+            }
 
             referrals.put(referred, ReferralInfo(referral.copy(redeemed = now), referrerName))
             val standing = standingLockFor(referral.referrer).withLock {
@@ -1055,12 +1060,13 @@ class ReferralService(private val runtime: ReferRuntime) {
 
         /** A winner among [entries], each with as many tickets as their total; null when there are none. */
         fun draw(entries: List<Ranked>, random: Random = Random): Profile? {
-            val total = entries.sumOf { it.standing.total }
-            if (total <= 0) return null
-            var ticket = random.nextInt(total)
+            val total = entries.sumOf { it.standing.total.toLong().coerceAtLeast(0L) }
+            if (total <= 0L) return null
+            var ticket = random.nextLong(total)
             for (entry in entries) {
-                ticket -= entry.standing.total
-                if (ticket < 0) return Profile(entry.standing.uuid, entry.standing.name)
+                val tickets = entry.standing.total.toLong().coerceAtLeast(0L)
+                ticket -= tickets
+                if (ticket < 0L) return Profile(entry.standing.uuid, entry.standing.name)
             }
             return null
         }

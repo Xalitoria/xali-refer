@@ -19,9 +19,8 @@ object PlayerRepository {
     private fun ResultRow.toProfile() = Profile(this[PlayerTable.uuid].toJavaUuid(), this[PlayerTable.name])
 
     /** Makes the row of the player [uuid], or brings their name and time up to date. Joins the transaction it is called in. */
-    internal fun JdbcTransaction.upsertPlayer(uuid: UUID, name: String) {
+    internal fun JdbcTransaction.upsertPlayer(uuid: UUID, name: String, now: Long = System.currentTimeMillis()) {
         val id = uuid.toKotlinUuid()
-        val now = System.currentTimeMillis()
         val refresh = {
             PlayerTable.update({ PlayerTable.uuid eq id }) {
                 it[PlayerTable.name] = name
@@ -34,6 +33,7 @@ object PlayerRepository {
                 it[PlayerTable.uuid] = id
                 it[PlayerTable.name] = name
                 it[nameLower] = name.lowercase()
+                it[firstSeen] = now
                 it[lastSeen] = now
             }
             // Another server or coroutine inserted it between the two statements.
@@ -42,8 +42,15 @@ object PlayerRepository {
     }
 
     /** The player arrives or is seen again: their row is made, or kept up to date with their name and the time. */
-    suspend fun seen(uuid: UUID, name: String) {
-        dbTransaction { upsertPlayer(uuid, name) }
+    suspend fun seen(uuid: UUID, name: String, now: Long = System.currentTimeMillis()) {
+        dbTransaction { upsertPlayer(uuid, name, now) }
+    }
+
+    /** Earliest recorded network timestamp for [uuid] (`first_seen`, or `last_seen` for pre-migration rows), or null if unseen. */
+    suspend fun firstSeen(uuid: UUID): Long? = dbTransaction {
+        val row = PlayerTable.selectAll().where { PlayerTable.uuid eq uuid.toKotlinUuid() }.singleOrNull() ?: return@dbTransaction null
+        val first = row[PlayerTable.firstSeen]
+        if (first > 0L) first else row[PlayerTable.lastSeen]
     }
 
     suspend fun get(uuid: UUID): Profile? = dbTransaction {

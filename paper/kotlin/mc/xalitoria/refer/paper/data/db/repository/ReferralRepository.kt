@@ -159,12 +159,21 @@ object ReferralRepository {
     }
 
     /**
-     * Completes the referral of [referred], unless it is removed from the count or a self-referral. True for the caller
-     * that did it: of two servers racing, only one.
+     * Completes the referral of [referred], unless it is removed from the count or a self-referral. When [expectedReferrer]
+     * or [minPlaytimeMillis] is given, the guarded `UPDATE` also verifies neither changed concurrently (e.g. a `lock-in: false`
+     * switch on another server). True for the single caller that completed it.
      */
-    suspend fun redeem(referred: UUID, now: Long = System.currentTimeMillis()): Boolean = dbTransaction {
+    suspend fun redeem(
+        referred: UUID,
+        now: Long = System.currentTimeMillis(),
+        expectedReferrer: UUID? = null,
+        minPlaytimeMillis: Long? = null,
+    ): Boolean = dbTransaction {
         val id = referred.toKotlinUuid()
-        ReferralTable.update({ (ReferralTable.referred eq id) and (ReferralTable.referrer neq id) and ReferralTable.redeemed.isNull() and ReferralTable.removed.isNull() }) {
+        var where = (ReferralTable.referred eq id) and (ReferralTable.referrer neq id) and ReferralTable.redeemed.isNull() and ReferralTable.removed.isNull()
+        if (expectedReferrer != null) where = where and (ReferralTable.referrer eq expectedReferrer.toKotlinUuid())
+        if (minPlaytimeMillis != null && minPlaytimeMillis > 0L) where = where and (ReferralTable.playtime greaterEq minPlaytimeMillis)
+        ReferralTable.update({ where }) {
             it[redeemed] = now
         } == 1
     }
@@ -256,15 +265,20 @@ object ReferralRepository {
         }) { it[announced] = true } == 1
     }
 
-    /** The names of the players whose completed referrals [referrer] was not told about; marks them told. */
+    /** The names of the players whose completed referrals [referrer] was not told about; atomically marks each told. */
     suspend fun takeUnannounced(referrer: UUID): List<String> = dbTransaction {
         val rows = ReferralTable.selectAll()
             .where { (ReferralTable.referrer eq referrer.toKotlinUuid()) and ReferralTable.redeemed.isNotNull() and ReferralTable.removed.isNull() and (ReferralTable.announced eq false) }
             .map { it.toReferral() }
         if (rows.isEmpty()) return@dbTransaction emptyList()
-        ReferralTable.update({ ReferralTable.referred inList rows.map { it.referred.toKotlinUuid() } }) { it[announced] = true }
-        val names = names(rows.map { it.referred })
-        rows.map { names[it.referred] ?: "?" }
+        val claimed = rows.filter { row ->
+            ReferralTable.update({
+                (ReferralTable.referred eq row.referred.toKotlinUuid()) and (ReferralTable.announced eq false)
+            }) { it[announced] = true } == 1
+        }
+        if (claimed.isEmpty()) return@dbTransaction emptyList()
+        val names = names(claimed.map { it.referred })
+        claimed.map { names[it.referred] ?: "?" }
     }
 
     private fun JdbcTransaction.standingOf(uuid: UUID, name: String): Standing {

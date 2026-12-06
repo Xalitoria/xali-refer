@@ -12,6 +12,7 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlin.time.Duration
 
+/** Root `config.yml` model for XaliRefer. */
 @Serializable
 data class MainConfig(
     val debug: Boolean = false,
@@ -53,6 +54,7 @@ data class MainConfig(
     )
     val proxy: Proxy = Proxy(),
 ) {
+    /** Claim window, lock-in policy, and reserved hostnames. */
     @Serializable
     data class Referral(
         @YamlComment(
@@ -76,6 +78,7 @@ data class MainConfig(
         fun window(): Duration = parseDuration("referral.window", window)
     }
 
+    /** Active playtime requirement credited from XaliPlaytime. */
     @Serializable
     data class Playtime(
         @YamlComment(
@@ -87,6 +90,7 @@ data class MainConfig(
         fun requirement(): Duration = parseDuration("playtime.requirement", requirement)
     }
 
+    /** Console reward commands executed when a referral completes. */
     @Serializable
     data class Completion(
         @YamlComment(
@@ -97,6 +101,7 @@ data class MainConfig(
         val commands: List<String> = [],
     )
 
+    /** Leaderboard refresh interval, page size, and calendar clock settings. */
     @Serializable
     data class Leaderboard(
         @YamlComment("How often /refer top, position and the top_* placeholders are brought up to date from the database.")
@@ -120,6 +125,7 @@ data class MainConfig(
         fun clock(): PeriodClock = PeriodClock.of(timeZone, weekStartsOn)
     }
 
+    /** XaliMenu referral and leaderboard menu settings. */
     @Serializable
     data class Menu(
         @YamlComment("Enable XaliMenu integration when XaliMenu is installed.")
@@ -139,22 +145,26 @@ data class MainConfig(
         val writeMenus: Boolean = true,
     )
 
+    /** Join-address logging toggle for alt review. */
     @Serializable
     data class Log(
         val enabled: Boolean = true,
     )
 
+    /** Outgoing event webhook and incoming HTTP API settings. */
     @Serializable
     data class Webhooks(
         val outgoing: Outgoing = Outgoing(),
         val incoming: Incoming = Incoming(),
     ) {
+        /** Outgoing webhook payload format. */
         @Serializable
         enum class Format {
             @SerialName("json") JSON,
             @SerialName("discord") DISCORD,
         }
 
+        /** Supported HTTP authentication schemes for webhooks. */
         @Serializable
         enum class AuthType {
             @SerialName("none") NONE,
@@ -164,6 +174,7 @@ data class MainConfig(
             @SerialName("hmac-sha256") HMAC_SHA256,
         }
 
+        /** Credentials and method used to authenticate outgoing or incoming webhook requests. */
         @Serializable
         data class Auth(
             @YamlComment("Authentication method: none, bearer, header, basic, or hmac-sha256.")
@@ -183,6 +194,7 @@ data class MainConfig(
             override fun toString(): String = "Auth(type=$type, headerName=$headerName)"
         }
 
+        /** Outgoing webhook target, retry, and event filter settings. */
         @Serializable
         data class Outgoing(
             val enabled: Boolean = false,
@@ -202,6 +214,7 @@ data class MainConfig(
             val maxRetries: Int = 3,
         )
 
+        /** Incoming HTTP listener bind address, auth, and replay-window settings. */
         @Serializable
         data class Incoming(
             val enabled: Boolean = false,
@@ -216,6 +229,7 @@ data class MainConfig(
         )
     }
 
+    /** Signed Velocity join-address forwarding settings. */
     @Serializable
     data class Proxy(
         val enabled: Boolean = true,

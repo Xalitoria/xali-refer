@@ -411,4 +411,16 @@ class ReferralStore {
         assertNotNull(winner)
         assertTrue(winner.uuid == alice || winner.uuid == bob)
     }
+
+    @Test
+    fun `bonus addition and standing total saturate at Int MAX_VALUE instead of wrapping to zero`() = run {
+        ReferralRepository.claim(bob, "Bob", alice)
+        ReferralRepository.redeem(bob)
+        val first = ReferralRepository.addBonusAndStanding(alice, "Alice", Int.MAX_VALUE - 5)
+        assertEquals(Int.MAX_VALUE - 5, first.bonus)
+        assertEquals(Int.MAX_VALUE - 4, first.total)
+        val saturated = ReferralRepository.addBonusAndStanding(alice, "Alice", 100)
+        assertEquals(Int.MAX_VALUE, saturated.bonus)
+        assertEquals(Int.MAX_VALUE, saturated.total)
+    }
 }

@@ -50,6 +50,7 @@ interface XaliReferApi {
     fun addBonus(player: UUID, playerName: String, amount: Int): CompletableFuture<Int>
 
     companion object {
+        /** Returns the registered [XaliReferApi] service, throwing if XaliRefer is not enabled. */
         @JvmStatic
         fun get(): XaliReferApi = Bukkit.getServicesManager().load(XaliReferApi::class.java)
             ?: error("XaliRefer is not enabled; add it as a dependency of your plugin")

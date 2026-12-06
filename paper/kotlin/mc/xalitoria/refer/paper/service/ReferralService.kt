@@ -11,6 +11,7 @@ import com.xalitoria.util.serial.toUuidOrNull
 import com.xalitoria.util.time.Period
 import com.xalitoria.util.time.Snapshot
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -54,58 +55,109 @@ import kotlin.random.Random
 
 /** Reactive updates emitted on [ReferralService.updates]. */
 sealed interface ReferralUpdate {
+    /** A player claimed a referral from [referrer]. */
     data class Claimed(val referred: UUID, val referrer: UUID) : ReferralUpdate
+
+    /** An uncompleted referral switched from [previousReferrer] to [referrer]. */
     data class Switched(val referred: UUID, val previousReferrer: UUID, val referrer: UUID) : ReferralUpdate
+
+    /** A referral completed, bringing [referrer] to [total] completed referrals. */
     data class Completed(val referred: UUID, val referrer: UUID, val total: Int) : ReferralUpdate
+
+    /** A referral was removed from standings by [by]. */
     data class Removed(val referred: UUID, val referrer: UUID, val by: String) : ReferralUpdate
+
+    /** A previously removed referral was restored. */
     data class Restored(val referred: UUID, val referrer: UUID) : ReferralUpdate
+
+    /** A referral row was permanently deleted by [by]. */
     data class Reset(val referred: UUID, val referrer: UUID, val by: String) : ReferralUpdate
+
+    /** A player's manual bonus count changed to [standing]. */
     data class BonusChanged(val player: UUID, val standing: Standing) : ReferralUpdate
+
+    /** Period leaderboard snapshots were refreshed from storage. */
     data object BoardRefreshed : ReferralUpdate
 }
 
 /** Result of a bonus adjustment (`give`, `take`, `setbonus`). */
 sealed interface BonusOutcome {
+    /** Bonus was saved; [standing] holds the updated totals. */
     data class Updated(val standing: Standing) : BonusOutcome
+
+    /** An event listener canceled the adjustment with [reason]. */
     data class Canceled(val reason: String) : BonusOutcome
 }
 
 /** Result of manually assigning or switching a player's referral (`/refer admin set`). */
 sealed interface SetOutcome {
+    /** A new pending referral was created. */
     data object Created : SetOutcome
+
+    /** An existing pending referral was switched from [previousReferrer]. */
     data class Switched(val previousReferrer: UUID) : SetOutcome
+
+    /** The player already had the requested referrer. */
     data object Same : SetOutcome
+
+    /** The target and referrer were the same player. */
     data object Self : SetOutcome
+
+    /** The player already completed a referral. */
     data object AlreadyRedeemed : SetOutcome
+
+    /** The player's referral was previously removed by staff. */
     data object Removed : SetOutcome
+
+    /** An event listener canceled the assignment with [reason]. */
     data class Canceled(val reason: String) : SetOutcome
 }
 
 /** Result of completing a referral. */
 sealed interface CompleteOutcome {
+    /** The referral transitioned to completed and rewards ran. */
     data object Completed : CompleteOutcome
+
+    /** The player had no eligible pending referral to complete. */
     data object NotApplicable : CompleteOutcome
+
+    /** An event listener canceled completion with [reason]. */
     data class Canceled(val reason: String) : CompleteOutcome
 }
 
 /** Result of removing or restoring a referral. */
 sealed interface ReviewOutcome {
+    /** The review state change was persisted. */
     data object Applied : ReviewOutcome
+
+    /** The referral was missing or already in the target state. */
     data object NotApplicable : ReviewOutcome
+
+    /** An event listener canceled the review action with [reason]. */
     data class Canceled(val reason: String) : ReviewOutcome
 }
 
 /** Result of permanently resetting a player's referral row. */
 sealed interface ResetOutcome {
+    /** The referral row was deleted. */
     data object Reset : ResetOutcome
+
+    /** No referral row existed for the player. */
     data object NotFound : ResetOutcome
+
+    /** An event listener canceled the reset with [reason]. */
     data class Canceled(val reason: String) : ResetOutcome
 }
 
 /** Result of drawing a raffle winner from a freshly refreshed leaderboard. */
 sealed interface RaffleOutcome {
+    /** Randomly selected winner [profile]. */
     data class Winner(val profile: Profile) : RaffleOutcome
+
+    /** No players met the raffle eligibility criteria. */
     data object NoEligible : RaffleOutcome
+
+    /** Refreshing the leaderboard before drawing failed. */
     data object RefreshFailed : RaffleOutcome
 }
 
@@ -118,6 +170,11 @@ class ReferralService(private val runtime: ReferRuntime) {
 
     /** Reactive leaderboard snapshots keyed by [Period], updated on refresh and on local/remote mutations. */
     val leaderboards: StateFlow<Map<Period, Snapshot<Ranked>>> = _leaderboards.asStateFlow()
+
+    @Volatile
+    private var boardByPlayer: Map<Period, Map<UUID, Ranked>> = emptyMap()
+
+    private val boardLock = Mutex()
 
     private val _updates = MutableSharedFlow<ReferralUpdate>(extraBufferCapacity = 64)
 
@@ -167,8 +224,37 @@ class ReferralService(private val runtime: ReferRuntime) {
     private val config get() = runtime.config.data
     private val msg get() = runtime.messages
 
+    @Volatile
+    private var cachedRequiredConfig: mc.xalitoria.refer.paper.data.config.MainConfig? = null
+
+    @Volatile
+    private var cachedRequiredMillis: Long = 0L
+
     /** Active milliseconds a referral needs. */
-    val required: Long get() = config.playtime.requirement().inWholeMilliseconds
+    val required: Long
+        get() {
+            val cfg = config
+            if (cachedRequiredConfig === cfg) return cachedRequiredMillis
+            val ms = cfg.playtime.requirement().inWholeMilliseconds
+            cachedRequiredMillis = ms
+            cachedRequiredConfig = cfg
+            return ms
+        }
+
+    private suspend fun publishRedis(
+        kind: String,
+        referredUuid: UUID? = null,
+        referredName: String = "",
+        referrerUuid: UUID? = null,
+        referrerName: String = "",
+        total: Int = 0,
+        previousReferrerUuid: UUID? = null,
+    ) {
+        val sync = runtime.redis ?: return
+        withContext(Dispatchers.IO) {
+            sync.publish(kind, referredUuid, referredName, referrerUuid, referrerName, total, previousReferrerUuid)
+        }
+    }
 
     fun start(plugin: Plugin? = runtime as? Plugin) {
         if (plugin != null) {
@@ -216,13 +302,12 @@ class ReferralService(private val runtime: ReferRuntime) {
     suspend fun arrive(player: Player, address: String?) {
         val uuid = player.uniqueId
         lockFor(uuid).withLock {
-            PlayerRepository.seen(uuid, player.name)
-            val info = ReferralRepository.info(uuid)
+            val arrival = ReferralRepository.arriveLoad(uuid, player.name)
+            val info = arrival.info
             referrals.put(uuid, info)
             standingLockFor(uuid).withLock {
-                standings.put(uuid, ReferralRepository.standing(uuid, player.name))
+                standings.put(uuid, arrival.standing)
             }
-            refreshReferrerCaches(uuid)
             val referral = info?.referral
             if (referral != null && referral.isOpen) {
                 debug("{0} is finishing a referral by {1}: {2} ms of {3}", player.name, info.referrerName, referral.playtimeMillis, required)
@@ -239,7 +324,7 @@ class ReferralService(private val runtime: ReferRuntime) {
                 }
             }
 
-            val completed = ReferralRepository.takeUnannounced(uuid)
+            val completed = arrival.unannounced
             if (completed.isNotEmpty()) sendIfPresent(player, msg.referral.completedWhileAway(filler(), completed.size, completed.joinToString(", ")))
         }
     }
@@ -326,7 +411,7 @@ class ReferralService(private val runtime: ReferRuntime) {
                     referrals.put(uuid, ReferralInfo(Referral(uuid, referrer.uuid, now, 0, null, null, null, false), referrer.name))
                     refreshReferrerCaches(referrer.uuid)
                     sendIfPresent(player, if (lockIn) msg.referral.joinedLocked(f, referrer.name, requirement) else msg.referral.joined(f, referrer.name, requirement))
-                    runtime.redis?.publish(RedisReferEvent.CLAIMED, uuid, player.name, referrer.uuid, referrer.name)
+                    publishRedis(RedisReferEvent.CLAIMED, uuid, player.name, referrer.uuid, referrer.name)
                     runtime.webhooks?.emit("referral_claimed", uuid.toString(), player.name, referrer.uuid.toString(), referrer.name, detail = host)
                     _updates.tryEmit(ReferralUpdate.Claimed(uuid, referrer.uuid))
                 }
@@ -335,7 +420,7 @@ class ReferralService(private val runtime: ReferRuntime) {
                     refreshReferrerCaches(claim.previousReferrer, referrer.uuid)
                     debug("{0} switched referral to {1}, resetting playtime", player.name, referrer.name)
                     sendIfPresent(player, msg.referral.switched(f, referrer.name, requirement))
-                    runtime.redis?.publish(
+                    publishRedis(
                         RedisReferEvent.SWITCHED,
                         referredUuid = uuid,
                         referredName = player.name,
@@ -393,7 +478,7 @@ class ReferralService(private val runtime: ReferRuntime) {
                 Claim.Created -> {
                     referrals.put(referred.uuid, ReferralInfo(Referral(referred.uuid, referrer.uuid, now, 0, null, null, null, false), referrer.name))
                     refreshReferrerCaches(referrer.uuid)
-                    runtime.redis?.publish(RedisReferEvent.CLAIMED, referred.uuid, referred.name, referrer.uuid, referrer.name)
+                    publishRedis(RedisReferEvent.CLAIMED, referred.uuid, referred.name, referrer.uuid, referrer.name)
                     runtime.webhooks?.emit("referral_claimed", referred.uuid.toString(), referred.name, referrer.uuid.toString(), referrer.name, detail = "set_by=$by")
                     _updates.tryEmit(ReferralUpdate.Claimed(referred.uuid, referrer.uuid))
                     SetOutcome.Created
@@ -401,7 +486,7 @@ class ReferralService(private val runtime: ReferRuntime) {
                 is Claim.Switched -> {
                     referrals.put(referred.uuid, ReferralInfo(Referral(referred.uuid, referrer.uuid, now, 0, null, null, null, false), referrer.name))
                     refreshReferrerCaches(claim.previousReferrer, referrer.uuid)
-                    runtime.redis?.publish(
+                    publishRedis(
                         RedisReferEvent.SWITCHED,
                         referredUuid = referred.uuid,
                         referredName = referred.name,
@@ -448,8 +533,13 @@ class ReferralService(private val runtime: ReferRuntime) {
      * one, and completes it if it is enough.
      */
     suspend fun credit(player: UUID, millis: Long) {
+        // Fast-path: skip lock and DB entirely when this player is already known to have no open referral.
+        val cached = referrals.peek(player)
+        if (cached != null && cached.value?.referral?.isOpen != true) return
         var completed = false
         lockFor(player).withLock {
+            val rechecked = referrals.peek(player)
+            if (rechecked != null && rechecked.value?.referral?.isOpen != true) return
             val total = try {
                 ReferralRepository.addPlaytime(player, millis)
             } catch (e: CancellationException) {
@@ -517,9 +607,16 @@ class ReferralService(private val runtime: ReferRuntime) {
 
     /** How far the referral of a player is, for a placeholder. */
     sealed interface Progress {
+        /** Referral state has not loaded from storage yet. */
         data object Unknown : Progress
+
+        /** The player has no active or completed referral. */
         data object None : Progress
+
+        /** Pending referral toward [referrer] with [millis] of active playtime credited so far. */
         data class Open(val millis: Long, val referrer: String) : Progress
+
+        /** Completed referral for [referrer] with final credited [millis]. */
         data class Done(val millis: Long, val referrer: String) : Progress
 
         fun seconds(required: Long): Long? = when (this) {
@@ -568,6 +665,17 @@ class ReferralService(private val runtime: ReferRuntime) {
         }
     }
 
+    /** Allocation-free count of visible online players with an open referral (for `%xrefer_online_active%`). */
+    fun countOnlineActiveReferrals(viewer: CommandSender?): Int {
+        var count = 0
+        for (player in runtime.bukkitServer.onlinePlayers) {
+            if (!runtime.vanish.canSee(viewer, player)) continue
+            val ref = referrals.get(player.uniqueId)?.value?.referral ?: continue
+            if (!ref.isSelf && ref.isOpen) count++
+        }
+        return count
+    }
+
     /**
      * Non-blocking snapshot of visible online players currently associated with a referral (respecting staff vanish).
      * Used by XaliMenu catalogs, PlaceholderAPI, and [net.xalitoria.refer.XaliReferApi].
@@ -612,7 +720,7 @@ class ReferralService(private val runtime: ReferRuntime) {
 
     fun standingOf(uuid: UUID): Standing {
         standings.get(uuid)?.value?.let { return it }
-        return leaderboard().firstOrNull { it.standing.uuid == uuid }?.standing ?: Standing(uuid, "", 0, 0)
+        return rankedOf(uuid, Period.ALL)?.standing ?: Standing(uuid, "", 0, 0)
     }
 
     fun cacheStanding(uuid: UUID, standing: Standing) {
@@ -640,7 +748,7 @@ class ReferralService(private val runtime: ReferRuntime) {
         }
         if (outcome is BonusOutcome.Updated) {
             refreshBoard()
-            runtime.redis?.publish(RedisReferEvent.BONUS_CHANGED, referrerUuid = uuid, referrerName = name, total = outcome.standing.total)
+            publishRedis(RedisReferEvent.BONUS_CHANGED, referrerUuid = uuid, referrerName = name, total = outcome.standing.total)
             runtime.webhooks?.emit(
                 event = "bonus_changed",
                 referrerUuid = uuid.toString(),
@@ -675,7 +783,7 @@ class ReferralService(private val runtime: ReferRuntime) {
         }
         if (outcome is BonusOutcome.Updated) {
             refreshBoard()
-            runtime.redis?.publish(RedisReferEvent.BONUS_CHANGED, referrerUuid = uuid, referrerName = name, total = outcome.standing.total)
+            publishRedis(RedisReferEvent.BONUS_CHANGED, referrerUuid = uuid, referrerName = name, total = outcome.standing.total)
             runtime.webhooks?.emit(
                 event = "bonus_changed",
                 referrerUuid = uuid.toString(),
@@ -767,17 +875,23 @@ class ReferralService(private val runtime: ReferRuntime) {
             }
 
             for (template in config.completion.commands) {
+                val safePlayer = playerName.filterNot { it.isISOControl() || it.isWhitespace() }
+                val safeReferrer = referrerName.filterNot { it.isISOControl() || it.isWhitespace() }
+                if (safePlayer.isEmpty() || safeReferrer.isEmpty()) continue
                 val command = template
-                    .replace("{player}", playerName)
+                    .replace("{player}", safePlayer)
                     .replace("{player_uuid}", referred.toString())
-                    .replace("{referrer}", referrerName)
+                    .replace("{referrer}", safeReferrer)
                     .replace("{referrer_uuid}", referral.referrer.toString())
+                    .filterNot { it.isISOControl() }
+                    .trim()
                     .removePrefix("/")
+                if (command.isEmpty()) continue
                 debug("Running '{0}'", command)
                 runtime.runConsoleCommand(command)
             }
 
-            runtime.redis?.publish(RedisReferEvent.COMPLETED, referred, playerName, referral.referrer, referrerName, standing.total)
+            publishRedis(RedisReferEvent.COMPLETED, referred, playerName, referral.referrer, referrerName, standing.total)
             runtime.webhooks?.emit(
                 event = "referral_completed",
                 referredUuid = referred.toString(),
@@ -820,7 +934,7 @@ class ReferralService(private val runtime: ReferRuntime) {
             }
             refreshReferrerCaches(existing.referrer)
             debug("{0} removed the referral of {1}", by, referred)
-            runtime.redis?.publish(RedisReferEvent.REMOVED, referred, referredName, existing.referrer, info.referrerName)
+            publishRedis(RedisReferEvent.REMOVED, referred, referredName, existing.referrer, info.referrerName)
             runtime.webhooks?.emit("referral_removed", referred.toString(), referredName, existing.referrer.toString(), info.referrerName, detail = "by=$by")
             _updates.tryEmit(ReferralUpdate.Removed(referred, existing.referrer, by))
             ReviewOutcome.Applied
@@ -864,7 +978,7 @@ class ReferralService(private val runtime: ReferRuntime) {
             }
             refreshReferrerCaches(existing.referrer)
             debug("The referral of {0} is restored", referred)
-            runtime.redis?.publish(RedisReferEvent.RESTORED, referred, referredName, existing.referrer, info.referrerName)
+            publishRedis(RedisReferEvent.RESTORED, referred, referredName, existing.referrer, info.referrerName)
             runtime.webhooks?.emit("referral_restored", referred.toString(), referredName, existing.referrer.toString(), info.referrerName)
             _updates.tryEmit(ReferralUpdate.Restored(referred, existing.referrer))
             ReviewOutcome.Applied
@@ -900,7 +1014,7 @@ class ReferralService(private val runtime: ReferRuntime) {
             }
             refreshReferrerCaches(deleted.referrer)
             debug("{0} reset the referral record of {1}", by, referredName)
-            runtime.redis?.publish(RedisReferEvent.RESET, referred, referredName, deleted.referrer, info.referrerName)
+            publishRedis(RedisReferEvent.RESET, referred, referredName, deleted.referrer, info.referrerName)
             runtime.webhooks?.emit("referral_reset", referred.toString(), referredName, deleted.referrer.toString(), info.referrerName, detail = "by=$by")
             _updates.tryEmit(ReferralUpdate.Reset(referred, deleted.referrer, by))
             ResetOutcome.Reset
@@ -972,27 +1086,35 @@ class ReferralService(private val runtime: ReferRuntime) {
 
     fun leaderboard(period: Period = Period.ALL): List<Ranked> = _leaderboards.value[period]?.at().orEmpty()
 
-    fun positionOf(uuid: UUID, period: Period = Period.ALL): Int? = leaderboard(period).firstOrNull { it.standing.uuid == uuid }?.position
+    private fun rankedOf(uuid: UUID, period: Period): Ranked? {
+        val snap = _leaderboards.value[period] ?: return null
+        if (snap.at().isEmpty()) return null
+        return boardByPlayer[period]?.get(uuid)
+    }
+
+    fun positionOf(uuid: UUID, period: Period = Period.ALL): Int? = rankedOf(uuid, period)?.position
 
     fun countIn(uuid: UUID, period: Period): Int =
-        if (period == Period.ALL) standingOf(uuid).total else leaderboard(period).firstOrNull { it.standing.uuid == uuid }?.standing?.referrals ?: 0
+        if (period == Period.ALL) standingOf(uuid).total else rankedOf(uuid, period)?.standing?.referrals ?: 0
 
-    /** Reloads all period leaderboards from the database; returns the fresh map on success, or null on failure. */
-    suspend fun refreshBoard(): Map<Period, Snapshot<Ranked>>? = try {
-        val clock = config.leaderboard.clock()
-        val now = System.currentTimeMillis()
-        val fresh = Period.entries.associateWith { period ->
-            val window = clock.window(period, now)
-            Snapshot(window, ReferralRepository.leaderboard(window))
+    /** Reloads all period leaderboards from the database in one transaction; returns the fresh map on success, or null on failure. */
+    suspend fun refreshBoard(): Map<Period, Snapshot<Ranked>>? = boardLock.withLock {
+        try {
+            val clock = config.leaderboard.clock()
+            val now = System.currentTimeMillis()
+            val windows = Period.entries.associateWith { clock.window(it, now) }
+            val loaded = ReferralRepository.allLeaderboards(windows)
+            val fresh = windows.mapValues { [period, window] -> Snapshot(window, loaded[period].orEmpty()) }
+            boardByPlayer = loaded.mapValues { [_, list] -> list.associateBy { it.standing.uuid } }
+            _leaderboards.value = fresh
+            _updates.tryEmit(ReferralUpdate.BoardRefreshed)
+            fresh
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            runtime.log.fail("Failed to refresh the leaderboard", e)
+            null
         }
-        _leaderboards.value = fresh
-        _updates.tryEmit(ReferralUpdate.BoardRefreshed)
-        fresh
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        runtime.log.fail("Failed to refresh the leaderboard", e)
-        null
     }
 
     suspend fun drawRaffle(period: Period = Period.ALL, random: Random = Random): RaffleOutcome {

@@ -17,7 +17,7 @@ subprojects {
         "velocity" -> "mc.xalitoria.refer.velocity"
         else -> error("No group for $path")
     }
-    version = "0.7.2"
+    version = "0.7.3"
 }
 
 tasks.named("build") {

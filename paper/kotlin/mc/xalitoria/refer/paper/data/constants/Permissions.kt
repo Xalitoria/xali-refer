@@ -1,5 +1,6 @@
 package mc.xalitoria.refer.paper.data.constants
 
+/** Permission node constants for XaliRefer player and administrator commands. */
 object Permissions {
     /** `/refer`, `/refer info`, `ip`, `top`, `list`, and `menu`. */
     const val USE = "xalirefer.use"

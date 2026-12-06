@@ -10,9 +10,13 @@ import org.jetbrains.exposed.v1.core.Table
 object PlayerTable : Table(DatabaseManager.tableName("player")) {
     val uuid = uuid("uuid")
     val name = varchar("name", 24)
-    val nameLower = varchar("name_lower", 24).index()
+    val nameLower = varchar("name_lower", 24)
     val firstSeen = long("first_seen").default(0L)
     val lastSeen = long("last_seen")
 
     override val primaryKey = PrimaryKey(uuid)
+
+    init {
+        index(false, nameLower, lastSeen)
+    }
 }

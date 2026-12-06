@@ -43,6 +43,7 @@ class XaliRefer @JvmOverloads constructor(
     }
 
     override fun close() {
+        proxy.eventManager.unregisterListener(plugin, this)
         proxy.channelRegistrar.unregister(channel)
     }
 

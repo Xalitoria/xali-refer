@@ -41,6 +41,7 @@ abstract class CancellableReferEvent(
     /** Optional feedback sent to the actor if canceled; leave empty to suppress any default message (e.g. when ConditionalEvents sends its own). */
     fun getCancelReason(): String = reason
 
+    /** Sets the optional feedback message sent to the actor when canceled; null clears it. */
     fun setCancelReason(reason: String?) {
         this.reason = reason ?: ""
     }

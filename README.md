@@ -293,7 +293,7 @@ When XaliMenu is installed and `menu.enabled: true`, XaliRefer registers `plugin
 - **Catalogs**:
   - `xalirefer:referrals`: the viewer's own referrals from memory (`{name}`, `{uuid}`, `{status}`, `{progress}`, `{playtime}`, `{required}`, `{state}`, `{online}` respecting vanish).
   - `xalirefer:top` (setting `period`, default `all`): leaderboard entries (`{position}`, `{name}`, `{uuid}`, `{count}`, `{referrals}`, `{bonus}`).
-  - `xalirefer:online` (setting `include_all`, default `false`): online referred players visible to the viewer (`{name}`, `{uuid}`, `{referrer}`, `{status}`, `{progress}`, `{playtime}`, `{required}`, `{state}`).
+  - `xalirefer:online` (setting `include-all`, default `false`): online referred players visible to the viewer (`{name}`, `{uuid}`, `{referrer}`, `{status}`, `{progress}`, `{playtime}`, `{required}`, `{state}`).
 - **Actions**:
   - `xalirefer:share`: sends the player a clickable copy-to-clipboard referral IP message in chat.
   - `xalirefer:open` (`target = "main"|"top"`): opens the configured main or top menu.
@@ -445,6 +445,7 @@ user $ scripts/xali test refer
 
 ## See also
 
+- [Public API Wiki](wiki/Public-API.md) — `XaliReferApi` and async referral event examples
 - [util](../util/README.md) — `DatabaseConfig`, `RedisLink`, `Pager`, `ForwardingSecret`, messages, and YAML files
 - [Gradle plugin](../xali-gradle/README.md) — descriptors and loaders
 - [Root README](../README.md) — the workspace

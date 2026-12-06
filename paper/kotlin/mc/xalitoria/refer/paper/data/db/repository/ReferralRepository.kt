@@ -1,5 +1,6 @@
 package mc.xalitoria.refer.paper.data.db.repository
 
+import com.xalitoria.util.time.Period
 import com.xalitoria.util.time.Window
 import mc.xalitoria.refer.paper.data.db.DatabaseManager.dbTransaction
 import mc.xalitoria.refer.paper.data.db.repository.PlayerRepository.upsertPlayer
@@ -12,6 +13,7 @@ import mc.xalitoria.refer.paper.data.model.ReferralEntry
 import mc.xalitoria.refer.paper.data.model.ReferralInfo
 import mc.xalitoria.refer.paper.data.model.ReferralStats
 import mc.xalitoria.refer.paper.data.model.Standing
+import org.jetbrains.exposed.v1.core.Case
 import org.jetbrains.exposed.v1.core.JoinType
 import org.jetbrains.exposed.v1.core.ResultRow
 import org.jetbrains.exposed.v1.core.SortOrder
@@ -23,6 +25,8 @@ import org.jetbrains.exposed.v1.core.inList
 import org.jetbrains.exposed.v1.core.isNotNull
 import org.jetbrains.exposed.v1.core.isNull
 import org.jetbrains.exposed.v1.core.less
+import org.jetbrains.exposed.v1.core.lessEq
+import org.jetbrains.exposed.v1.core.longLiteral
 import org.jetbrains.exposed.v1.core.neq
 import org.jetbrains.exposed.v1.core.plus
 import org.jetbrains.exposed.v1.core.sum
@@ -51,6 +55,7 @@ sealed interface Claim {
     data object Self : Claim
 }
 
+/** Database operations for referrals, bonus adjustments, completions, reviews, and period leaderboards. */
 object ReferralRepository {
     private fun ResultRow.toReferral() = Referral(
         referred = this[ReferralTable.referred].toJavaUuid(),
@@ -146,6 +151,24 @@ object ReferralRepository {
             .associateBy { it.referred }
     }
 
+    /** Bundled data loaded in one transaction when a player joins. */
+    data class ArrivalData(val info: ReferralInfo?, val standing: Standing, val unannounced: List<String>)
+
+    /** Upserts the joining player, loads their referral info, standing, and unannounced completions in one transaction. */
+    suspend fun arriveLoad(uuid: UUID, name: String): ArrivalData = dbTransaction {
+        upsertPlayer(uuid, name)
+        val id = uuid.toKotlinUuid()
+        val info = ReferralTable
+            .join(PlayerTable, JoinType.LEFT, additionalConstraint = { ReferralTable.referrer eq PlayerTable.uuid })
+            .selectAll()
+            .where { ReferralTable.referred eq id }
+            .singleOrNull()
+            ?.let { row -> ReferralInfo(row.toReferral(), row.getOrNull(PlayerTable.name) ?: "?") }
+        val standing = standingOf(uuid, name)
+        val unannounced = takeUnannounced0(id)
+        ArrivalData(info, standing, unannounced)
+    }
+
     /**
      * Adds [millis] of active time to the referral of [referred], which only counts while it isn't complete, removed, or a
      * self-referral. Added in the database, not set, so that nothing written by another server in the meantime is lost.
@@ -155,7 +178,7 @@ object ReferralRepository {
         val id = referred.toKotlinUuid()
         val open = (ReferralTable.referred eq id) and (ReferralTable.referrer neq id) and ReferralTable.redeemed.isNull() and ReferralTable.removed.isNull()
         if (millis > 0) ReferralTable.update({ open }) { it[playtime] = playtime + millis }
-        ReferralTable.selectAll().where { open }.singleOrNull()?.get(ReferralTable.playtime)
+        ReferralTable.select(ReferralTable.playtime).where { open }.singleOrNull()?.get(ReferralTable.playtime)
     }
 
     /**
@@ -265,20 +288,24 @@ object ReferralRepository {
         }) { it[announced] = true } == 1
     }
 
-    /** The names of the players whose completed referrals [referrer] was not told about; atomically marks each told. */
-    suspend fun takeUnannounced(referrer: UUID): List<String> = dbTransaction {
+    private fun JdbcTransaction.takeUnannounced0(referrerId: kotlin.uuid.Uuid): List<String> {
         val rows = ReferralTable.selectAll()
-            .where { (ReferralTable.referrer eq referrer.toKotlinUuid()) and ReferralTable.redeemed.isNotNull() and ReferralTable.removed.isNull() and (ReferralTable.announced eq false) }
+            .where { (ReferralTable.referrer eq referrerId) and ReferralTable.redeemed.isNotNull() and ReferralTable.removed.isNull() and (ReferralTable.announced eq false) }
             .map { it.toReferral() }
-        if (rows.isEmpty()) return@dbTransaction emptyList()
+        if (rows.isEmpty()) return emptyList()
         val claimed = rows.filter { row ->
             ReferralTable.update({
                 (ReferralTable.referred eq row.referred.toKotlinUuid()) and (ReferralTable.announced eq false)
             }) { it[announced] = true } == 1
         }
-        if (claimed.isEmpty()) return@dbTransaction emptyList()
+        if (claimed.isEmpty()) return emptyList()
         val names = names(claimed.map { it.referred })
-        claimed.map { names[it.referred] ?: "?" }
+        return claimed.map { names[it.referred] ?: "?" }
+    }
+
+    /** The names of the players whose completed referrals [referrer] was not told about; atomically marks each told. */
+    suspend fun takeUnannounced(referrer: UUID): List<String> = dbTransaction {
+        takeUnannounced0(referrer.toKotlinUuid())
     }
 
     private fun JdbcTransaction.standingOf(uuid: UUID, name: String): Standing {
@@ -286,7 +313,7 @@ object ReferralRepository {
         val referrals = ReferralTable.selectAll().where {
             (ReferralTable.referrer eq id) and (ReferralTable.referred neq id) and ReferralTable.redeemed.isNotNull() and ReferralTable.removed.isNull()
         }.count().toInt()
-        val bonus = BonusTable.selectAll().where { BonusTable.player eq id }.singleOrNull()?.get(BonusTable.amount) ?: 0
+        val bonus = BonusTable.select(BonusTable.amount).where { BonusTable.player eq id }.singleOrNull()?.get(BonusTable.amount) ?: 0
         return Standing(uuid, name, referrals, bonus)
     }
 
@@ -313,18 +340,71 @@ object ReferralRepository {
         rank(ids.map { Standing(it, names[it] ?: "?", referrals[it] ?: 0, bonuses[it] ?: 0) })
     }
 
-    /** Adds [amount] (negative to take) to the bonus of [uuid] and returns their updated [Standing]. */
+    /** Loads every period leaderboard in a single transaction with one batched name lookup and one bonus table read. */
+    suspend fun allLeaderboards(windows: Map<Period, Window>): Map<Period, List<Ranked>> = dbTransaction {
+        val counted = ReferralTable.referred.count()
+        val perPeriod = HashMap<Period, Map<UUID, Int>>(windows.size * 2)
+        val allIds = HashSet<UUID>()
+        for ([period, window] in windows) {
+            val map = ReferralTable.select(ReferralTable.referrer, counted)
+                .where {
+                    (ReferralTable.referrer neq ReferralTable.referred) and ReferralTable.redeemed.isNotNull() and ReferralTable.removed.isNull() and
+                        (ReferralTable.redeemed greaterEq window.from) and (ReferralTable.redeemed less window.until)
+                }
+                .groupBy(ReferralTable.referrer)
+                .associate { it[ReferralTable.referrer].toJavaUuid() to it[counted].toInt() }
+            perPeriod[period] = map
+            allIds.addAll(map.keys)
+        }
+        val bonuses = if (Period.ALL in windows) {
+            BonusTable.selectAll().associate { it[BonusTable.player].toJavaUuid() to it[BonusTable.amount] }.also { allIds.addAll(it.keys) }
+        } else emptyMap()
+        val names = names(allIds)
+        windows.keys.associateWith { period ->
+            val refs = perPeriod[period].orEmpty()
+            val bonusMap = if (period == Period.ALL) bonuses else emptyMap()
+            val ids = if (bonusMap.isEmpty()) refs.keys else refs.keys + bonusMap.keys
+            rank(ids.map { Standing(it, names[it] ?: "?", refs[it] ?: 0, bonusMap[it] ?: 0) })
+        }
+    }
+
+    /** Adds [amount] (negative to take) to the bonus of [uuid], saturating within 32-bit [Int] bounds, and returns their updated [Standing]. */
     suspend fun addBonusAndStanding(uuid: UUID, name: String, amount: Int): Standing = dbTransaction {
         upsertPlayer(uuid, name)
         val id = uuid.toKotlinUuid()
-        val updated = BonusTable.update({ BonusTable.player eq id }) { it[BonusTable.amount] = BonusTable.amount + amount }
+        val updated = when {
+            amount > 0 -> {
+                val inc = BonusTable.update({ (BonusTable.player eq id) and (BonusTable.amount lessEq Int.MAX_VALUE - amount) }) {
+                    it[BonusTable.amount] = BonusTable.amount + amount
+                }
+                if (inc > 0) inc else BonusTable.update({ BonusTable.player eq id }) { it[BonusTable.amount] = Int.MAX_VALUE }
+            }
+            amount < 0 -> {
+                val dec = BonusTable.update({ (BonusTable.player eq id) and (BonusTable.amount greaterEq Int.MIN_VALUE - amount) }) {
+                    it[BonusTable.amount] = BonusTable.amount + amount
+                }
+                if (dec > 0) dec else BonusTable.update({ BonusTable.player eq id }) { it[BonusTable.amount] = Int.MIN_VALUE }
+            }
+            else -> BonusTable.select(BonusTable.amount).where { BonusTable.player eq id }.limit(1).count().toInt()
+        }
         if (updated == 0) {
             val inserted = BonusTable.insertIgnore {
                 it[player] = id
                 it[BonusTable.amount] = amount
             }
-            // Another server made the row in the meantime.
-            if (inserted.insertedCount == 0) BonusTable.update({ BonusTable.player eq id }) { it[BonusTable.amount] = BonusTable.amount + amount }
+            if (inserted.insertedCount == 0 && amount != 0) {
+                if (amount > 0) {
+                    val inc = BonusTable.update({ (BonusTable.player eq id) and (BonusTable.amount lessEq Int.MAX_VALUE - amount) }) {
+                        it[BonusTable.amount] = BonusTable.amount + amount
+                    }
+                    if (inc == 0) BonusTable.update({ BonusTable.player eq id }) { it[BonusTable.amount] = Int.MAX_VALUE }
+                } else {
+                    val dec = BonusTable.update({ (BonusTable.player eq id) and (BonusTable.amount greaterEq Int.MIN_VALUE - amount) }) {
+                        it[BonusTable.amount] = BonusTable.amount + amount
+                    }
+                    if (dec == 0) BonusTable.update({ BonusTable.player eq id }) { it[BonusTable.amount] = Int.MIN_VALUE }
+                }
+            }
         }
         standingOf(uuid, name)
     }
@@ -347,22 +427,30 @@ object ReferralRepository {
     /** Adds [amount] (negative to take) to the bonus of [uuid] and returns the new bonus. */
     suspend fun addBonus(uuid: UUID, name: String, amount: Int): Int = addBonusAndStanding(uuid, name, amount).bonus
 
-    /** Aggregate database counts in one transaction. */
+    /** Aggregate database counts in one transaction using a single conditional aggregation over [ReferralTable]. */
     suspend fun stats(): ReferralStats = dbTransaction {
         val players = PlayerTable.selectAll().count()
-        val valid = ReferralTable.referrer neq ReferralTable.referred
-        val total = ReferralTable.selectAll().where { valid }.count()
-        val completed = ReferralTable.selectAll().where { valid and ReferralTable.redeemed.isNotNull() and ReferralTable.removed.isNull() }.count()
-        val pending = ReferralTable.selectAll().where { valid and ReferralTable.redeemed.isNull() and ReferralTable.removed.isNull() }.count()
-        val removed = ReferralTable.selectAll().where { valid and ReferralTable.removed.isNotNull() }.count()
+        val totalCol = ReferralTable.referred.count()
+        val completedCol = Case()
+            .When(ReferralTable.redeemed.isNotNull() and ReferralTable.removed.isNull(), longLiteral(1L))
+            .Else(longLiteral(0L)).sum()
+        val pendingCol = Case()
+            .When(ReferralTable.redeemed.isNull() and ReferralTable.removed.isNull(), longLiteral(1L))
+            .Else(longLiteral(0L)).sum()
+        val removedCol = Case()
+            .When(ReferralTable.removed.isNotNull(), longLiteral(1L))
+            .Else(longLiteral(0L)).sum()
+        val refRow = ReferralTable.select(totalCol, completedCol, pendingCol, removedCol)
+            .where { ReferralTable.referrer neq ReferralTable.referred }
+            .singleOrNull()
         val bonusSumExpr = BonusTable.amount.sum()
         val totalBonus = BonusTable.select(bonusSumExpr).singleOrNull()?.get(bonusSumExpr)?.toLong() ?: 0L
         ReferralStats(
             players = players,
-            totalReferrals = total,
-            completed = completed,
-            pending = pending,
-            removed = removed,
+            totalReferrals = refRow?.get(totalCol) ?: 0L,
+            completed = refRow?.get(completedCol) ?: 0L,
+            pending = refRow?.get(pendingCol) ?: 0L,
+            removed = refRow?.get(removedCol) ?: 0L,
             totalBonus = totalBonus,
         )
     }

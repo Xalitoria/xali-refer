@@ -12,7 +12,7 @@ import org.jetbrains.exposed.v1.core.Table
  */
 object ReferralTable : Table(DatabaseManager.tableName("referral")) {
     val referred = reference("referred", PlayerTable.uuid, onDelete = ReferenceOption.CASCADE)
-    val referrer = reference("referrer", PlayerTable.uuid, onDelete = ReferenceOption.CASCADE).index()
+    val referrer = reference("referrer", PlayerTable.uuid, onDelete = ReferenceOption.CASCADE)
     val created = long("created")
     val playtime = long("playtime").default(0)
     val redeemed = long("redeemed").nullable()
@@ -30,7 +30,8 @@ object ReferralTable : Table(DatabaseManager.tableName("referral")) {
     override val primaryKey = PrimaryKey(referred)
 
     init {
+        index(false, referrer, created)
         // The leaderboards of a day, week, month and year count the referrals completed in them.
-        index(false, redeemed)
+        index(false, redeemed, removed, referrer)
     }
 }

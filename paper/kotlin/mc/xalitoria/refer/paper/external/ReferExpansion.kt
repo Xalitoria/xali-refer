@@ -42,12 +42,12 @@ class ReferExpansion(private val runtime: ReferRuntime, private val version: Str
         val key = params.lowercase()
         if (key.startsWith("top_")) return top(key.removePrefix("top_"))
         if (key == "required" || key == "required_formatted") {
-            val seconds = runtime.config.data.playtime.requirement().inWholeSeconds
+            val seconds = service.required / 1000L
             return if (key == "required") seconds.toString() else service.words(seconds)
         }
         if (key == "online_active") {
             val viewer = player?.player
-            return service.onlineReferralsCached(viewer, includeAll = false).size.toString()
+            return service.countOnlineActiveReferrals(viewer).toString()
         }
 
         val uuid = player?.uniqueId ?: return ""

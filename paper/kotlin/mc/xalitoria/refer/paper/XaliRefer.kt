@@ -15,6 +15,7 @@ import io.papermc.paper.plugin.lifecycle.event.types.LifecycleEvents
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.buildJsonArray
@@ -61,6 +62,7 @@ import java.util.logging.Logger
 import kotlin.io.path.exists
 import kotlin.io.path.readText
 
+/** Paper/Folia entry point for XaliRefer: coordinates referral tracking, XaliPlaytime credit, webhooks, Redis sync, menus, and [XaliReferApi]. */
 class XaliRefer : JavaPlugin(), ReferRuntime {
     override val bukkitServer: Server get() = server
     override val log: Logger get() = logger
@@ -178,10 +180,18 @@ class XaliRefer : JavaPlugin(), ReferRuntime {
         expansion?.unregister()
         link?.stop()
         incomingWebhooks?.close()
+        if (::playtime.isInitialized) playtime.removeListeners(this)
+        if (::scope.isInitialized) {
+            scope.cancel("XaliRefer is disabling")
+            // Let any in-flight NonCancellable referral completions finish before closing DB, Redis, and webhooks.
+            kotlinx.coroutines.runBlocking {
+                kotlinx.coroutines.withTimeoutOrNull(5_000L) {
+                    scope.coroutineContext[kotlinx.coroutines.Job]?.cancelAndJoin()
+                }
+            }
+        }
         webhooks?.close()
         redis?.close()
-        if (::playtime.isInitialized) playtime.removeListeners(this)
-        if (::scope.isInitialized) scope.cancel("XaliRefer is disabling")
         DatabaseManager.close()
     }
 
@@ -286,7 +296,7 @@ class XaliRefer : JavaPlugin(), ReferRuntime {
         val lang = config.data.language
         val langPath = dataPath.resolve("language", "$lang.yml")
         if (!langPath.exists()) return
-        scope.launch {
+        scope.launch(kotlinx.coroutines.Dispatchers.IO) {
             runCatching {
                 val age = (System.currentTimeMillis() - java.nio.file.Files.getLastModifiedTime(langPath).toMillis()).coerceAtLeast(0L)
                 sync.publishLocale(lang, langPath.readText(Charsets.UTF_8), age)

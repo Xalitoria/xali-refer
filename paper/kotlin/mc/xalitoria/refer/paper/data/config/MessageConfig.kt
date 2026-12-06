@@ -52,6 +52,7 @@ data class MessageConfig(
     @YamlComment("Duration unit words such as \"1 hour, 5 minutes\" and the separator between parts.")
     val words: TimeWords = TimeWords(separator = ", "),
 ) {
+    /** General command, reload, and error templates. */
     @Serializable
     data class Commands(
         @SerialName("no-permission")
@@ -80,6 +81,7 @@ data class MessageConfig(
         fun reloadFailed(filler: SafeFiller, reason: String): String = filler.fill(reloadFailed, "reason" to reason)
     }
 
+    /** `/refer help` player and admin command usage lines. */
     @Serializable
     data class Help(
         val header: String = "$HEAD &dHELP",
@@ -123,6 +125,7 @@ data class MessageConfig(
         }.joinToString("\n")
     }
 
+    /** Referral claim, switch, refusal, and completion notice templates. */
     @Serializable
     data class Referral(
         @YamlComment("Placeholders: {referrer}, {requirement}")
@@ -170,6 +173,7 @@ data class MessageConfig(
             filler.fill(completedWhileAway, "count" to count, "players" to players)
     }
 
+    /** `/refer info` standing and progress templates. */
     @Serializable
     data class Info(
         @YamlComment(
@@ -261,6 +265,7 @@ data class MessageConfig(
         fun footer(filler: SafeFiller, values: Values): String = values.fill(filler, footer)
     }
 
+    /** `/refer top` paged leaderboard templates. */
     @Serializable
     data class Top(
         @YamlComment(
@@ -321,6 +326,7 @@ data class MessageConfig(
         fun footer(filler: SafeFiller, context: Context): String = context.fill(filler, footer)
     }
 
+    /** `/refer list` paged referred-players templates. */
     @Serializable
     data class ReferList(
         @YamlComment(
@@ -373,6 +379,7 @@ data class MessageConfig(
         fun footer(filler: SafeFiller, context: Context): String = context.fill(filler, footer)
     }
 
+    /** Display names for each leaderboard [com.xalitoria.util.time.Period]. */
     @Serializable
     data class Periods(
         val day: String = "today",
@@ -402,6 +409,7 @@ data class MessageConfig(
         }
     }
 
+    /** `/refer admin online` paged online-referrals templates. */
     @Serializable
     data class Online(
         @YamlComment("Placeholders: {elements}, {previous_page}, {current_page}, {next_page}, {last_page}, {per_page}, {label}, {command} (also available in `footer` and `empty`).")
@@ -451,6 +459,7 @@ data class MessageConfig(
         fun footer(filler: SafeFiller, context: Context): String = context.fill(filler, footer)
     }
 
+    /** `/refer admin pending` paged pending-referrals templates. */
     @Serializable
     data class Pending(
         @YamlComment("Placeholders: {elements}, {previous_page}, {current_page}, {next_page}, {last_page}, {per_page}, {label}, {command} (also available in `footer` and `empty`).")
@@ -480,6 +489,7 @@ data class MessageConfig(
         fun footer(filler: SafeFiller, context: Context): String = context.fill(filler, footer)
     }
 
+    /** `/refer admin stats` summary templates. */
     @Serializable
     data class Stats(
         @YamlComment("Supports all `stats` placeholders: {players}, {total}, {referrals_total}, {completed}, {pending}, {removed}, {active}, {online_total}, {bonus}, {label}, {command}. Leave empty \"\" to omit.")
@@ -539,6 +549,7 @@ data class MessageConfig(
         fun footer(filler: SafeFiller, values: Values): String = values.fill(filler, footer)
     }
 
+    /** Administrator bonus, set, review, reset, raffle, and menu reset templates. */
     @Serializable
     data class Admin(
         @YamlComment("Placeholders: {player}, {amount}, {bonus}, {total}")

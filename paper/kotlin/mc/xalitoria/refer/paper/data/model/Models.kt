@@ -35,7 +35,7 @@ data class ReferralEntry(val referral: Referral, val referredName: String, val r
 
 /** What a player has: the referrals that were completed, and the ones an admin gave or took. */
 data class Standing(val uuid: UUID, val name: String, val referrals: Int, val bonus: Int) {
-    val total: Int get() = (referrals + bonus).coerceAtLeast(0)
+    val total: Int get() = (referrals.toLong() + bonus.toLong()).coerceIn(0L, Int.MAX_VALUE.toLong()).toInt()
 }
 
 /** A [Standing] with the place it holds; equal totals share a place. */

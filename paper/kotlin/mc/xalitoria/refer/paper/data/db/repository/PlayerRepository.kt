@@ -15,6 +15,7 @@ import java.util.UUID
 import kotlin.uuid.toJavaUuid
 import kotlin.uuid.toKotlinUuid
 
+/** Database queries and upserts for the `player` lookup table. */
 object PlayerRepository {
     private fun ResultRow.toProfile() = Profile(this[PlayerTable.uuid].toJavaUuid(), this[PlayerTable.name])
 

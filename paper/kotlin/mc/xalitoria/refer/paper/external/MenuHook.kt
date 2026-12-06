@@ -40,7 +40,7 @@ class MenuHook(private val plugin: XaliRefer) {
             TopCatalog(plugin, period)
         }
         api.registerCatalog(plugin, CATALOG_ONLINE, ONLINE_VALUES, ONLINE_SETTINGS) { settings ->
-            val includeAll = settings.boolean("include_all", false)
+            val includeAll = settings.boolean("include-all") ?: settings.boolean("include_all", false)
             OnlineCatalog(plugin, includeAll)
         }
 
@@ -294,6 +294,6 @@ class MenuHook(private val plugin: XaliRefer) {
             "state" to "open",
         )
 
-        private val ONLINE_SETTINGS = mapOf("include_all" to "false")
+        private val ONLINE_SETTINGS = mapOf("include-all" to "false")
     }
 }

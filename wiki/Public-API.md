@@ -8,7 +8,7 @@ Add `net.xalitoria.refer:api` as `compileOnly` (Gradle) or `provided` (Maven) fr
 
 ### Gradle (Kotlin DSL)
 
-`build.gradle.kts`:
+**File:** `build.gradle.kts`
 ```kotlin
 repositories {
     maven("https://maven.xali.host/releases")
@@ -21,7 +21,7 @@ dependencies {
 
 ### Maven
 
-`pom.xml`:
+**File:** `pom.xml`
 ```xml
 <repositories>
     <repository>
@@ -42,7 +42,7 @@ dependencies {
 
 ### Plugin dependency
 
-`paper-plugin.yml`:
+**File:** `paper-plugin.yml`
 ```yaml
 dependencies:
   server:
@@ -258,7 +258,7 @@ public final class ReferHook implements Listener {
 
 Because every event exposes `getPlayer()` and static `getHandlerList()`, **ConditionalEvents** hooks into XaliRefer with `type: custom`:
 
-`plugins/ConditionalEvents/config.yml`:
+**File:** `plugins/ConditionalEvents/config.yml`
 ```yaml
 Events:
   referral_milestone_5:

@@ -17,7 +17,7 @@ When **PlaceholderAPI** is installed, XaliRefer registers the persistent expansi
 
 #### Scoreboard / TAB sidebar
 
-`plugins/TAB/config.yml` *(scoreboard snippet)*:
+**File:** `plugins/TAB/config.yml` (scoreboard snippet)
 ```yaml
 lines:
   - "&d&lREFERRALS"
@@ -40,7 +40,7 @@ Progress: 62%
 
 #### Monthly leaderboard hologram
 
-`plugins/DecentHolograms/holograms/refer-monthly.yml` *(lines snippet)*:
+**File:** `plugins/DecentHolograms/holograms/refer-monthly.yml` (lines snippet)
 ```yaml
 lines:
   - "&d&lTop Referrers (This Month)"

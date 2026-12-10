@@ -26,7 +26,7 @@ XaliRefer runs on standalone Paper/Folia servers and multi-server Velocity netwo
    - `xalirefer.db` — SQLite database (when `database.type: sqlite`)
 3. Set `domain` in `config.yml`. On a standalone server (no Velocity), also set `proxy.enabled: false`:
 
-`plugins/XaliRefer/config.yml`:
+**File:** `plugins/XaliRefer/config.yml`
 ```yaml
 domain: "example.com"
 
@@ -43,7 +43,7 @@ Behind Velocity, backend servers see the proxy connection rather than the hostna
 1. Copy `xali-refer-<version>-velocity.jar` into Velocity's `plugins/` directory.
 2. Enable modern forwarding in Velocity:
 
-`velocity.toml`:
+**File:** `velocity.toml`
 ```toml
 player-info-forwarding-mode = "modern"
 forwarding-secret-file = "forwarding.secret"
@@ -51,7 +51,7 @@ forwarding-secret-file = "forwarding.secret"
 
 3. Set the same secret on each backend Paper/Folia server:
 
-`config/paper-global.yml`:
+**File:** `config/paper-global.yml`
 ```yaml
 proxies:
   velocity:
@@ -79,7 +79,7 @@ The forwarding secret is read from existing server configuration; do not duplica
 
 Single servers use local SQLite (`plugins/XaliRefer/xalirefer.db`) by default. Multi-server networks must point every backend server at one shared MariaDB or MySQL database.
 
-`plugins/XaliRefer/config.yml`:
+**File:** `plugins/XaliRefer/config.yml`
 ```yaml
 database:
   type: mariadb

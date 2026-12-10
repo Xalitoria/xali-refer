@@ -27,7 +27,7 @@ Invalid settings disable the plugin on startup with the offending key name. Duri
 
 ### Single server (Paper/Folia + SQLite)
 
-`plugins/XaliRefer/config.yml`:
+**File:** `plugins/XaliRefer/config.yml`
 ```yaml
 debug: false
 language: "en-us"
@@ -80,7 +80,7 @@ database:
 
 Use the same database, Redis, and proxy settings on every backend Paper/Folia server.
 
-`plugins/XaliRefer/config.yml`:
+**File:** `plugins/XaliRefer/config.yml`
 ```yaml
 debug: false
 language: "en-us"
@@ -173,7 +173,7 @@ redis:
 | `playtime.requirement` | `2h` | Active playtime required from XaliPlaytime before completion. Must be greater than `0s`. AFK rules are set in [XaliPlaytime](https://wiki.xalitoria.com/xali-playtime/). |
 | `completion.commands` | `[]` | Console commands run on the completing server. Supports `{player}`, `{player_uuid}`, `{referrer}`, and `{referrer_uuid}`. Leading `/` is stripped automatically. |
 
-`plugins/XaliRefer/config.yml`:
+**File:** `plugins/XaliRefer/config.yml`
 ```yaml
 completion:
   commands:
@@ -240,7 +240,7 @@ completion:
 
 Example Discord webhook for completed referrals and raffle draws:
 
-`plugins/XaliRefer/config.yml`:
+**File:** `plugins/XaliRefer/config.yml`
 ```yaml
 webhooks:
   outgoing:

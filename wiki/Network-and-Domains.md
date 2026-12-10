@@ -43,7 +43,7 @@ Add a **wildcard DNS record** at your DNS provider so every `<player>.<domain>` 
 
 Players and creators share `<username>.example.com` (for example, `alexplays.example.com`):
 
-`plugins/XaliRefer/config.yml`:
+**File:** `plugins/XaliRefer/config.yml`
 ```yaml
 domain: "example.com" # Matches <username>.example.com
 
@@ -66,7 +66,7 @@ referral:
 
 To keep the root domain (`example.com`) separate and host referral/creator links under a subdomain, add a wildcard DNS record for `*.play` pointing to your proxy or server and set `domain` to `play.example.com`:
 
-`plugins/XaliRefer/config.yml`:
+**File:** `plugins/XaliRefer/config.yml`
 ```yaml
 domain: "play.example.com" # Matches <creator>.play.example.com (e.g. alexplays.play.example.com)
 
@@ -147,7 +147,7 @@ When all backend servers share one MariaDB or MySQL database (`database.type: ma
 
 Point all backend servers at the same Redis instance and `redis.prefix` (default `xalirefer`) to synchronize state in real time.
 
-`plugins/XaliRefer/config.yml`:
+**File:** `plugins/XaliRefer/config.yml`
 ```yaml
 redis:
   enable: true

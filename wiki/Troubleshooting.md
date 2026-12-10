@@ -22,7 +22,7 @@ Enable debug logging with `/refer admin debug` (or `debug: true` in `plugins/Xal
 1. Verify durations (`referral.window`, `playtime.requirement`, `leaderboard.refresh`) use valid units (`d`, `h`, `m`, `s`) and that `playtime.requirement` and `leaderboard.refresh` are greater than `0s`.
 2. For MariaDB, set `database.type` to **`mariadb`** (not `mysql`) and keep `database.table-prefix` within `[A-Za-z0-9_]*`:
 
-`plugins/XaliRefer/config.yml`:
+**File:** `plugins/XaliRefer/config.yml`
 ```yaml
 database:
   type: "mariadb"
@@ -46,7 +46,7 @@ database:
 **Fix**:
 - **Standalone**: Set `proxy.enabled: false` and restart:
 
-`plugins/XaliRefer/config.yml`:
+**File:** `plugins/XaliRefer/config.yml`
 ```yaml
 proxy:
   enabled: false
@@ -91,7 +91,7 @@ proxy:
 **Fix**:
 1. Verify modern forwarding and secret file in Velocity (or set `VELOCITY_FORWARDING_SECRET`):
 
-`velocity.toml`:
+**File:** `velocity.toml`
 ```toml
 player-info-forwarding-mode = "modern"
 forwarding-secret-file = "forwarding.secret"
@@ -99,7 +99,7 @@ forwarding-secret-file = "forwarding.secret"
 
 2. Set the exact same secret on every backend Paper/Folia server and restart:
 
-`config/paper-global.yml`:
+**File:** `config/paper-global.yml`
 ```yaml
 proxies:
   velocity:
@@ -159,7 +159,7 @@ user $ timedatectl status
 
 **Fix**: Confirm `log.enabled: true` in `config.yml` (joins recorded while disabled are not backfilled):
 
-`plugins/XaliRefer/config.yml`:
+**File:** `plugins/XaliRefer/config.yml`
 ```yaml
 log:
   enabled: true
@@ -186,7 +186,7 @@ lp group admin permission set xalirefer.review true
 **Fix**:
 - XaliRefer refuses `auth.type: none` and blank credentials. Configure a valid auth scheme and run `/refer admin reload`:
 
-`plugins/XaliRefer/config.yml`:
+**File:** `plugins/XaliRefer/config.yml`
 ```yaml
 webhooks:
   incoming:

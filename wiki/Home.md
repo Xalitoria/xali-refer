@@ -32,7 +32,7 @@
 3. If using Velocity, install `xali-refer-<version>-velocity.jar` in Velocity's `plugins/` directory and confirm modern forwarding is enabled in `velocity.toml` and `config/paper-global.yml`. On a standalone server, set `proxy.enabled: false`.
 4. Start the server once, edit `plugins/XaliRefer/config.yml`, and run `/refer admin reload`:
 
-`plugins/XaliRefer/config.yml`:
+**File:** `plugins/XaliRefer/config.yml`
 ```yaml
 domain: "example.com"
 

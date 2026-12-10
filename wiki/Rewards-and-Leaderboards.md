@@ -53,7 +53,7 @@ When active playtime reaches `playtime.requirement` (default `2h`), or an admin 
 
 Configure `completion.commands` to reward the referrer, the referred player, or both on every completion.
 
-`plugins/XaliRefer/config.yml`:
+**File:** `plugins/XaliRefer/config.yml`
 ```yaml
 playtime:
   requirement: "2h" # Active playtime required before commands run
@@ -88,7 +88,7 @@ XaliRefer keeps `config.yml` focused on per-completion commands. Implement miles
 
 #### Example: Tiered referral milestones with ConditionalEvents
 
-`plugins/ConditionalEvents/config.yml`:
+**File:** `plugins/ConditionalEvents/config.yml`
 ```yaml
 Events:
   # Tier 1: 3 total referrals
@@ -178,7 +178,7 @@ Run `/refer admin raffle [period]` to draw a random winner:
 
 Period leaderboards are computed from the UTC `redeemed` timestamp in `<prefix>referral`. Counters are never reset, so changing time zones or querying any window stays consistent.
 
-`plugins/XaliRefer/config.yml`:
+**File:** `plugins/XaliRefer/config.yml`
 ```yaml
 leaderboard:
   refresh: "5m"                # Reload all 9 period snapshots every 5 minutes

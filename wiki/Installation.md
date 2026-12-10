@@ -6,12 +6,12 @@ XaliRefer runs on standalone Paper/Folia servers and multi-server Velocity netwo
 
 | Component | Requirement | Notes |
 |---|---|---|
-| Server | Paper or Folia `26.x` (API `26.2+`) | Folia-safe; loads at `POSTWORLD`. |
+| Server | [Paper](https://papermc.io/downloads/paper) or [Folia](https://papermc.io/software/folia) `26.x` (API `26.2+`) | Folia-safe; loads at `POSTWORLD`. |
 | Java | Java `25` | Required for Paper/Folia `26.x` plugins (`refer/common` targets Java `17`). |
-| Proxy *(optional)* | Velocity `4.x` | Required only when `proxy.enabled: true`. |
+| Proxy *(optional)* | [Velocity](https://papermc.io/downloads/velocity) `4.x` | Required only when `proxy.enabled: true`. |
 | Hard dependency | [XaliPlaytime](https://wiki.xalitoria.com/xali-playtime/) | Must be installed and enabled on every Paper/Folia server running XaliRefer. |
 | DNS | Wildcard record (`*.example.com`) | Routes `<player>.<domain>` to the proxy or server. See [Network and Domains](Network-and-Domains#dns-setup). |
-| Soft dependencies | PlaceholderAPI, XaliMenu, PremiumVanish / SuperVanish, ConditionalEvents | Detected automatically on startup when present. |
+| Soft dependencies | [PlaceholderAPI](https://hangar.papermc.io/HelpChat/PlaceholderAPI), [XaliMenu](https://wiki.xalitoria.com/xali-menu/), [PremiumVanish](https://www.spigotmc.org/resources/premiumvanish-stay-hidden-bungee-velocity-support.14404/) / [SuperVanish](https://www.spigotmc.org/resources/supervanish-be-invisible.1331/), [ConditionalEvents](https://www.spigotmc.org/resources/conditionalevents-custom-actions-for-specific-events.82271/) | Detected automatically on startup when present. |
 
 > [!IMPORTANT]
 > LuckPerms is **not** required. XaliRefer stores players, referrals, bonuses, and IP logs in its own SQLite or MariaDB/MySQL database.

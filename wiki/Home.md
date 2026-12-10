@@ -19,10 +19,10 @@
 | Plugin | Required | Role |
 |---|---|---|
 | [XaliPlaytime](https://wiki.xalitoria.com/xali-playtime/) | **Yes** | Tracks active playtime and sends increments through `XaliPlaytimeApi`. XaliRefer disables itself if missing. |
-| `xali-refer-<version>-velocity.jar` | Behind Velocity | Relays the join hostname over a signed plugin channel (`xalirefer:main`). Not needed on standalone servers (`proxy.enabled: false`). |
+| `xali-refer-<version>-velocity.jar` | Behind [Velocity](https://papermc.io/downloads/velocity) | Relays the join hostname over a signed plugin channel (`xalirefer:main`). Not needed on standalone servers (`proxy.enabled: false`). |
 | [PlaceholderAPI](https://wiki.placeholderapi.com/) | No | Registers `%xrefer_...%` placeholders for scoreboards, TAB, holograms, chat, menus, and ConditionalEvents. |
-| XaliMenu | No | Provides shipped menus (`xalirefer:refer`, `xalirefer:top`), catalogs, actions, conditions, period completer, and the `xalirefer:completed` activator. |
-| PremiumVanish / SuperVanish | No | Hides vanished staff in `/refer admin online`, `/refer admin stats`, menus, `%xrefer_online_active%`, API queries, and tab completions. Generic `"vanished"` metadata is also respected without either plugin. |
+| [XaliMenu](https://wiki.xalitoria.com/xali-menu/) | No | Provides shipped menus (`xalirefer:refer`, `xalirefer:top`), catalogs, actions, conditions, period completer, and the `xalirefer:completed` activator. |
+| [PremiumVanish](https://www.spigotmc.org/resources/premiumvanish-stay-hidden-bungee-velocity-support.14404/) / [SuperVanish](https://www.spigotmc.org/resources/supervanish-be-invisible.1331/) | No | Hides vanished staff in `/refer admin online`, `/refer admin stats`, menus, `%xrefer_online_active%`, API queries, and tab completions. Generic `"vanished"` metadata is also respected without either plugin. |
 | [ConditionalEvents](https://ajneb97.gitbook.io/conditionalevents/) | No | Hooks into XaliRefer's async Bukkit events in `net.xalitoria.refer.event.*` for milestone rewards and custom claim rules. |
 
 ## Quick start
@@ -62,3 +62,9 @@ completion:
 | [Placeholders](Placeholders) | `%xrefer_...%` PlaceholderAPI reference with scoreboard, hologram, and chat examples, plus internal message placeholders. |
 | [Public API](Public-API) | Gradle/Maven coordinates (`net.xalitoria.refer:api`), `XaliReferApi`, models, async Bukkit events, and ConditionalEvents examples. |
 | [Troubleshooting](Troubleshooting) | Problem/Fix entries for startup failures, ignored domains, forwarding secret mismatches, stuck referrals, and placeholders. |
+
+## External Resources
+
+- **GitHub**: [Xalitoria/xali-refer](https://github.com/Xalitoria/xali-refer) ([Releases](https://github.com/Xalitoria/xali-refer/releases), [Issues](https://github.com/Xalitoria/xali-refer/issues), [License](https://github.com/Xalitoria/xali-refer/blob/main/LICENSE))
+- **Maven Repository**: [maven.xali.host/releases](https://maven.xali.host/releases) (`net.xalitoria.refer:api`)
+- **Documentation**: [PaperMC Docs](https://docs.papermc.io/paper/), [Velocity Docs](https://docs.papermc.io/velocity/), [PlaceholderAPI Wiki](https://wiki.placeholderapi.com/), [ConditionalEvents Wiki](https://ajneb97.gitbook.io/conditionalevents/)

@@ -1,10 +1,8 @@
 # Rewards and Leaderboards
 
-This page explains how a referral progresses from initial join to completion, how to award standard and milestone rewards, how bonus referrals and raffles work, and how time-bounded leaderboards calculate rankings.
+This page covers the referral lifecycle, standard and milestone rewards, bonus referrals, weighted raffles, and time-bounded leaderboards.
 
 ## Referral lifecycle
-
-Every referral moves through four stages:
 
 ### 1. Claim
 
@@ -12,111 +10,182 @@ When a player connects through `<referrer>.<domain>` (or an admin runs `/refer a
 
 1. XaliRefer extracts `<referrer>` and ignores reserved subdomains (`referral.reserved`, default `www`, `play`, `mc`).
 2. Self-referrals (matching username or UUID) are rejected with `referral.self`.
-3. XaliRefer resolves the referrer from `<prefix>player`, falling back to Paper's cached offline players (`hasPlayedBefore()`) for players who last joined before XaliRefer was installed. Unknown names receive `referral.unknown-referrer`.
-4. Existing referral state is checked:
-   - **Same referrer**: silently ignored.
-   - **Already completed**: rejected with `referral.already-completed` (a player can only complete one referral).
-   - **Previously removed by staff**: rejected with `referral.already-referred`.
-   - **Open referral by someone else**:
-     - If `referral.lock-in: true` (default): rejected with `referral.locked`.
-     - If `referral.lock-in: false`: switches to the new referrer and **resets accumulated referral playtime to `0`**.
-5. For a brand-new claim, XaliRefer checks `referral.window` (default `1d`) against the earliest of `player.firstPlayed` and `player.first_seen`. If older than the window (and `referral.window` is not `0s`), the claim is rejected with `referral.too-late`.
-6. `ReferralClaimEvent` fires asynchronously. If not canceled, the claim is saved to `<prefix>referral`, the player is notified, and Redis / outgoing webhooks (`referral_claimed` or `referral_switched`) are emitted.
+3. XaliRefer resolves the referrer from `<prefix>player`, falling back to Paper's offline cache (`hasPlayedBefore()`). Unknown names receive `referral.unknown-referrer`.
+4. Existing state is checked:
+   - **Same referrer**: Ignored silently.
+   - **Already completed**: Rejected with `referral.already-completed` (a player completes at most one referral).
+   - **Removed by staff**: Rejected with `referral.already-referred`.
+   - **Open referral for someone else**:
+     - `referral.lock-in: true` (default): Rejected with `referral.locked`.
+     - `referral.lock-in: false`: Switches to the new referrer and **resets referral playtime to `0`**.
+5. For a new claim, `referral.window` (default `1d`) is checked against the earlier of `player.firstPlayed` and `player.first_seen`. Expired claims receive `referral.too-late` (disabled when `referral.window: 0s`).
+6. `ReferralClaimEvent` fires asynchronously. If not canceled, the claim is saved to `<prefix>referral`, the player is notified, and Redis / outgoing webhooks (`referral_claimed` or `referral_switched`) fire.
 
-### 2. Active playtime accumulation
+### 2. Active playtime
 
-XaliRefer subscribes to [XaliPlaytime](https://github.com/Xalitoria/xali-playtime/wiki)'s `PlaytimeListener`. Every time XaliPlaytime flushes active time (every `counting.save-interval`—1 minute by default—and on quit), XaliRefer adds those milliseconds directly in the database (`playtime = playtime + millis`) so progress across multiple servers sharing a database is never overwritten or lost.
+XaliRefer subscribes to [XaliPlaytime](https://wiki.xalitoria.com/xali-playtime/)'s `PlaytimeListener`. On every flush (`counting.save-interval`, default 1 minute, and on quit), XaliRefer adds milliseconds atomically in SQL (`playtime = playtime + millis`), preventing lost updates across servers sharing a database.
 
-- **AFK protection**: AFK timeouts and AFK-machine detection are handled entirely by XaliPlaytime.
-- **Live display**: `/refer`, `/refer list`, `/refer admin online`, menus, and PlaceholderAPI add `XaliPlaytimeApi.pendingActive(uuid)` to the saved total, so players see their progress tick up smoothly without waiting for the next save.
-- **Removed referrals**: A soft-removed referral earns no further playtime and cannot complete until restored.
+- **AFK filtering**: Handled by XaliPlaytime's AFK timeout and anti-AFK-machine checks.
+- **Live display**: `/refer`, `/refer list`, `/refer admin online`, menus, and PlaceholderAPI add `XaliPlaytimeApi.pendingActive(uuid)` to the saved total so progress updates smoothly between saves.
+- **Removed referrals**: Soft-removed referrals earn no playtime and cannot complete until restored.
 
 ### 3. Completion
 
-Once accumulated active playtime reaches `playtime.requirement` (default `2h`), or an admin triggers `/refer admin redeem <player>` (or `XaliReferApi.completeReferral` / incoming webhook `redeem`):
+When active playtime reaches `playtime.requirement` (default `2h`), or an admin triggers `/refer admin redeem <player>` (`XaliReferApi.completeReferral` / incoming webhook `redeem`):
 
 1. `ReferralCompleteEvent` fires asynchronously (cancellable).
-2. XaliRefer runs a guarded atomic `UPDATE` (`WHERE redeemed IS NULL AND removed IS NULL ...`), guaranteeing the referral completes **at most once** even on a multi-server network.
-3. The completion timestamp (`redeemed`, UTC epoch ms) is saved, caches update, and both players are notified:
-   - The referred player receives `referral.completed`.
-   - If the referrer is online on the same server, they receive `referral.completed-referrer` and the referral is marked `announced = true`.
-   - If Redis is enabled and the referrer is online on **another** server, that server atomically claims the announcement and notifies them immediately.
-   - If the referrer is offline, they receive `referral.completed-while-away` on their next join.
+2. XaliRefer executes a guarded atomic `UPDATE` (`WHERE redeemed IS NULL AND removed IS NULL ...`), ensuring the referral completes **at most once** across a network.
+3. The completion timestamp (`redeemed`, UTC epoch ms) is written, caches update, and notifications are sent:
+   - Referred player receives `referral.completed`.
+   - Online referrer on the same server receives `referral.completed-referrer` (`announced = true`).
+   - With Redis enabled, if the referrer is online on another server, that server atomically claims the announcement and notifies them immediately.
+   - Offline referrers receive `referral.completed-while-away` on their next join.
 4. `ReferralCompletedEvent` fires asynchronously.
-5. XaliMenu's `xalirefer:completed` activator fires for whichever participants are online on that server.
-6. Every command in `completion.commands` executes from console on the server where completion occurred.
+5. XaliMenu's `xalirefer:completed` activator fires for online participants on that server.
+6. Commands in `completion.commands` execute from console on the completing server.
 7. Leaderboards refresh, Redis publishes `COMPLETED`, and outgoing webhooks emit `referral_completed`.
 
 ---
 
-## Reward delivery
+## Rewards
 
-### Standard per-completion rewards
+### Per-completion rewards
 
-Configure `completion.commands` in `config.yml` to reward the referrer, the referred player, or both:
+Configure `completion.commands` to reward the referrer, the referred player, or both on every completion.
 
+`plugins/XaliRefer/config.yml`:
 ```yaml
+playtime:
+  requirement: "2h" # Active playtime required before commands run
+
 completion:
   commands:
-    - "eco give {referrer} 500"
-    - "eco give {player} 250"
-    - "lp user {referrer} parent addtemp supporter 7d"
+    - "eco give {referrer} 500"                        # Currency for referrer
+    - "eco give {player} 250"                          # Currency for referred player
+    - "lp user {referrer} parent addtemp supporter 7d" # Temporary rank for referrer
 ```
-
-Available command placeholders:
 
 | Placeholder | Value |
 |---|---|
-| `{player}` | Referred player's username (sanitized of whitespace and control characters). |
+| `{player}` | Referred player's username (whitespace and control characters stripped). |
 | `{player_uuid}` | Referred player's dashed UUID. |
-| `{referrer}` | Referrer's username (sanitized of whitespace and control characters). |
+| `{referrer}` | Referrer's username (whitespace and control characters stripped). |
 | `{referrer_uuid}` | Referrer's dashed UUID. |
 
 > [!TIP]
-> If you also run **XaliRedeem**, you can grant claimable vouchers from `completion.commands` so offline referrers can redeem items or currency at their convenience.
+> With **XaliRedeem** installed, `completion.commands` can issue claimable vouchers so offline referrers receive items or currency on their next login.
 
-### Milestone & tiered rewards
+### Tiered and milestone rewards
 
-XaliRefer intentionally keeps `config.yml` focused on per-completion commands. For tiered or milestone rewards (for example, extra bonuses at 5, 10, or 25 referrals), use one of these built-in integrations:
+XaliRefer keeps `config.yml` focused on per-completion commands. Implement milestone bonuses (such as 3, 10, or 25 referrals) using one of these integrations:
 
-1. **ConditionalEvents** (recommended for command-based milestones): Listen to `net.xalitoria.refer.event.ReferralCompletedEvent` and check `getReferrerTotal()`. See the complete example in [Public API](Public-API#conditionalevents-integration).
+1. **ConditionalEvents**: Listen to `net.xalitoria.refer.event.ReferralCompletedEvent` and check `getReferrerTotal()`.
 2. **XaliMenu**:
-   - Trigger reward menus or messages via the `xalirefer:completed` activator (`role = "referrer" | "referred" | "any"`, providing `{total}`, `{player}`, `{referrer}`).
-   - Gate claimable milestone buttons in a GUI with the `xalirefer:min_referrals` condition (`amount = 5`, `period = "all"` or any period key).
-3. **Outgoing webhooks**: Listen for `referral_completed`, which includes the referrer's updated `total`, and trigger Discord roles or webstore coupons externally.
-4. **Custom Paper plugin**: Listen to `ReferralCompletedEvent` via `refer/api` and inspect `event.referrerTotal`.
+   - Trigger actions with the `xalirefer:completed` activator (`role = "referrer" | "referred" | "any"`, providing `{total}`, `{player}`, `{referrer}`).
+   - Gate GUI claim buttons with the `xalirefer:min_referrals` condition (`amount = 5`, `period = "all"` or any period key).
+3. **Outgoing webhooks**: Consume `referral_completed` (includes updated `total`) to grant Discord roles or webstore coupons.
+4. **Custom Paper plugin**: Listen to `ReferralCompletedEvent` via `net.xalitoria.refer:api` and read `event.referrerTotal`.
+
+#### Example: Tiered referral milestones with ConditionalEvents
+
+`plugins/ConditionalEvents/config.yml`:
+```yaml
+Events:
+  # Tier 1: 3 total referrals
+  referral_milestone_3:
+    type: custom
+    custom_event_data:
+      event: net.xalitoria.refer.event.ReferralCompletedEvent
+      player_variable: getReferrerPlayer()
+      variables_to_capture:
+        - "%referred%;getReferredName()"
+        - "%referrer%;getReferrerName()"
+        - "%total%;getReferrerTotal()"
+    conditions:
+      - "%total% == 3"
+    actions:
+      default:
+        - "console_command: eco give %referrer% 2500"
+        - "console_command: broadcast &d%referrer% &freached &d3 referrals &fand earned $2,500!"
+
+  # Tier 2: 10 total referrals
+  referral_milestone_10:
+    type: custom
+    custom_event_data:
+      event: net.xalitoria.refer.event.ReferralCompletedEvent
+      player_variable: getReferrerPlayer()
+      variables_to_capture:
+        - "%referred%;getReferredName()"
+        - "%referrer%;getReferrerName()"
+        - "%total%;getReferrerTotal()"
+    conditions:
+      - "%total% == 10"
+    actions:
+      default:
+        - "console_command: eco give %referrer% 10000"
+        - "console_command: lp user %referrer% parent addtemp vip 30d"
+        - "console_command: broadcast &d%referrer% &freached &d10 referrals &fand unlocked 30d VIP!"
+
+  # Tier 3: 25 total referrals
+  referral_milestone_25:
+    type: custom
+    custom_event_data:
+      event: net.xalitoria.refer.event.ReferralCompletedEvent
+      player_variable: getReferrerPlayer()
+      variables_to_capture:
+        - "%referred%;getReferredName()"
+        - "%referrer%;getReferrerName()"
+        - "%total%;getReferrerTotal()"
+    conditions:
+      - "%total% == 25"
+    actions:
+      default:
+        - "console_command: eco give %referrer% 50000"
+        - "console_command: broadcast &d%referrer% &freached &d25 referrals &fthanks to &d%referred%&f!"
+```
+
+See [Public API](Public-API#conditionalevents-integration) for an example that cancels claims by permission.
 
 ---
 
 ## Bonus referrals
 
-Administrators can adjust a player's referral total without fabricating fake player records:
+Admins adjust a player's total without creating fake referral rows:
 
 - `/refer admin give <player> [amount]` — adds bonus points (default `1`).
 - `/refer admin take <player> [amount]` — subtracts bonus points (default `1`).
 - `/refer admin setbonus <player> <amount>` — sets the bonus directly (may be `0` or negative).
 
-Important rules for bonuses:
-- A bonus can go **negative** (for example, `-1` to offset a disputed referral). `/refer info` and `%xrefer_count_bonus%` display the signed bonus, while the ranked total (`referrals + bonus`) is clamped to at least `0`.
-- Bonuses have **no timestamp**, so they apply **only to the all-time (`all`) total and leaderboard**, never to calendar or rolling period leaderboards (`day`, `week`, `month`, `year`, `rolling_*`).
-- Every bonus change fires the cancellable `ReferralBonusChangeEvent`.
+Rules:
+- Bonuses may be negative (e.g. `-1`). `/refer info` and `%xrefer_count_bonus%` show the signed value; the ranked total (`referrals + bonus`) is clamped to `>= 0`.
+- Bonuses have no timestamp and apply **only to `all`**, never to calendar or rolling periods (`day`, `week`, `month`, `year`, `rolling_*`).
+- Every change fires the cancellable `ReferralBonusChangeEvent`.
 
 ---
 
 ## Weighted raffles
 
-Run `/refer admin raffle [period]` to draw a random winner from the leaderboard:
+Run `/refer admin raffle [period]` to draw a random winner:
 
-- XaliRefer refreshes the leaderboards from the database first so the draw reflects current totals.
-- Every eligible player receives **one ticket per referral** in the chosen period (all-time `all` includes bonuses; time-bounded periods count completed referrals in that window only).
+- Refreshes leaderboards from the database before drawing.
+- Grants **1 ticket per referral** in `period` (`all` includes bonuses; timed periods count completed referrals in that window only).
 - Players with `0` referrals in that period receive `0` tickets and cannot win.
-- If outgoing webhooks are enabled, `raffle_drawn` is dispatched with the winner and period.
+- Emits the `raffle_drawn` outgoing webhook when enabled.
 
 ---
 
 ## Time-bounded leaderboards
 
-XaliRefer calculates all period leaderboards directly from the `redeemed` UTC timestamp column in `<prefix>referral`. **No counters are ever reset**, so switching time zones or querying any historical window is always consistent.
+Period leaderboards are computed from the UTC `redeemed` timestamp in `<prefix>referral`. Counters are never reset, so changing time zones or querying any window stays consistent.
+
+`plugins/XaliRefer/config.yml`:
+```yaml
+leaderboard:
+  refresh: "5m"                # Reload all 9 period snapshots every 5 minutes
+  per-page: 10                 # Entries per page in /refer top and /refer list
+  time-zone: "America/Chicago" # IANA time zone for calendar periods (blank = JVM default)
+  week-starts-on: "monday"     # First day of calendar weeks (monday, sunday, etc.)
+```
 
 ### Supported periods
 
@@ -126,14 +195,13 @@ XaliRefer calculates all period leaderboards directly from the `redeemed` UTC ti
 | `week` | Current calendar week starting on `leaderboard.week-starts-on` (default `monday`). | No |
 | `month` | Current calendar month (1st at 00:00 to 1st of next month). | No |
 | `year` | Current calendar year (Jan 1 at 00:00 to Jan 1 of next year). | No |
-| `rolling_day` | Rolling last 24 hours ending now. | No |
-| `rolling_week` | Rolling last 7 days ending now. | No |
-| `rolling_month` | Rolling last 30 days ending now. | No |
-| `rolling_year` | Rolling last 365 days ending now. | No |
-| `all` | All completed referrals of all time plus admin bonuses. | **Yes** |
+| `rolling_day` | Last 24 hours ending now. | No |
+| `rolling_week` | Last 7 days ending now. | No |
+| `rolling_month` | Last 30 days ending now. | No |
+| `rolling_year` | Last 365 days ending now. | No |
+| `all` | All completed referrals plus admin bonuses. | **Yes** |
 
 ### Ranking, ties, and refresh timing
 
-- **Ranking & ties**: Players with `total <= 0` are excluded. Tied totals share the same rank position (`1, 1, 3`), sorted alphabetically by lowercase username within a tie.
-- **Refresh schedule**: All 9 period snapshots are loaded together in a single database transaction every `leaderboard.refresh` (default `5m`), automatically at the next midnight boundary (`clock.nextBoundary()`), and immediately after any local or Redis-replicated completion, bonus edit, removal, restore, or reset.
-- **Clock settings**: Configure `leaderboard.time-zone` (IANA ID, e.g. `America/Chicago` or `UTC`; blank uses the server's JVM time zone) and `leaderboard.week-starts-on` (`monday`, `sunday`, etc.) in `config.yml`.
+- **Ranking and ties**: Players with `total <= 0` are excluded. Ties share the same rank (`1, 1, 3`), ordered alphabetically by lowercase username.
+- **Refresh schedule**: All 9 snapshots load in one database transaction every `leaderboard.refresh` (default `5m`), at the next midnight boundary (`nextBoundary`), and immediately after any local or Redis-replicated completion, bonus edit, removal, restore, or reset.

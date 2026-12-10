@@ -1,104 +1,212 @@
 # Troubleshooting
 
-Run `/refer admin debug` (or set `debug: true` in `plugins/XaliRefer/config.yml`) before reproducing an issue. Debug logs trace every received hostname, forwarding-secret read, playtime credit, completion command, and Redis event.
+Enable debug logging with `/refer admin debug` (or `debug: true` in `plugins/XaliRefer/config.yml`) before reproducing a problem. Debug output logs received hostnames, forwarding-secret reads, playtime credits, completion commands, and Redis events.
 
 ---
 
-## XaliRefer disables immediately on startup
+## XaliRefer disables on startup
 
 ### Missing XaliPlaytime
 
-**Log message**:
-`XaliPlaytime is not enabled, and it counts the playtime of referrals; disabling.`
+**Problem**: Startup logs `XaliPlaytime is not enabled, and it counts the playtime of referrals; disabling.`
 
 **Fix**:
-1. Install [XaliPlaytime](https://github.com/Xalitoria/xali-playtime/wiki) on every Paper/Folia server running XaliRefer.
-2. Check earlier console lines to verify XaliPlaytime itself did not fail to load (for example, due to a database or config error).
+1. Install [XaliPlaytime](https://wiki.xalitoria.com/xali-playtime/) on every Paper/Folia server running XaliRefer.
+2. Inspect earlier console lines to verify XaliPlaytime did not fail to load due to its own config or database error.
 
-### Invalid `config.yml` or database connection failure
+### Invalid configuration or database failure
 
-**Log messages**:
-- `The configuration is wrong; disabling.` (names the offending key such as `playtime.requirement must be more than 0s` or `domain must be a host name`)
-- `Failed to connect to the database; disabling.`
+**Problem**: Startup logs `The configuration is wrong; disabling.` (naming the invalid key, e.g. `playtime.requirement must be more than 0s` or `domain must be a host name`) or `Failed to connect to the database; disabling.`
 
 **Fix**:
-1. Verify duration strings (`referral.window`, `playtime.requirement`, `leaderboard.refresh`) use valid units (`d`, `h`, `m`, `s`) and that `playtime.requirement` and `leaderboard.refresh` are greater than `0s`.
-2. If using MariaDB, make sure `database.type` is set to **`mariadb`** (not `mysql`).
-3. Verify `database.table-prefix` contains only letters, digits, and underscores (`[A-Za-z0-9_]*`).
+1. Verify durations (`referral.window`, `playtime.requirement`, `leaderboard.refresh`) use valid units (`d`, `h`, `m`, `s`) and that `playtime.requirement` and `leaderboard.refresh` are greater than `0s`.
+2. For MariaDB, set `database.type` to **`mariadb`** (not `mysql`) and keep `database.table-prefix` within `[A-Za-z0-9_]*`:
+
+`plugins/XaliRefer/config.yml`:
+```yaml
+database:
+  type: "mariadb"
+  table-prefix: "xalirefer_"
+  mysql:
+    host: "127.0.0.1"
+    port: 3306
+    database: "xalirefer"
+    username: "xalirefer"
+    password: "strong-password"
+```
 
 ---
 
 ## Joining with `<player>.<domain>` does nothing
 
-Check these items in order:
+### Proxy mode mismatch
 
-1. **Velocity vs. standalone mismatch**:
-   - **Behind Velocity**: Ensure `proxy.enabled: true` in `config.yml`, `xali-refer-<version>-velocity.jar` is installed on Velocity, and Paper logged `Velocity forwarding found: referral addresses are read from the proxy plugin`.
-   - **Standalone (no Velocity)**: Set `proxy.enabled: false` in `config.yml` and restart. When `proxy.enabled: true` without Velocity forwarding, Paper logs a warning and ignores direct connection hostnames.
-2. **Domain or reserved name mismatch**:
-   - Confirm `domain` in `config.yml` matches the exact base domain players connect with (for example, `example.com` for `alice.example.com`).
-   - Confirm the referrer's username is **not** listed in `referral.reserved` (`www`, `play`, `mc` by default).
-   - Multi-level subdomains (`alice.play.example.com`) are ignored—only a single label before `.<domain>` matching `[a-z0-9_]{1,24}` is accepted.
-3. **Referrer has never joined**:
-   - The referrer must exist in `<prefix>player` or in Paper's offline player cache (`hasPlayedBefore()`). If they have never joined the server, the player sees `referral.unknown-referrer`.
-4. **Already on the network**:
-   - Behind Velocity, the relay sends the join address **only on initial proxy connect** (`ServerPostConnectEvent` with `previousServer == null`). Switching backend servers does not re-trigger a claim; the player must disconnect and reconnect via `<player>.<domain>`.
-5. **Claim window or lock-in**:
-   - If the player first joined longer ago than `referral.window` (default `1d`), they receive `referral.too-late`. Set `referral.window: 0s` to remove the time limit, or assign manually with `/refer admin set <player> <referrer>`.
-   - If `referral.lock-in: true` (default) and the player already claimed another referrer, they cannot switch without an admin running `/refer admin set` or `/refer admin reset`.
-6. **External proxy / DDoS protection (TCPShield, Cloudflare, etc.)**:
-   - Enable `/refer admin debug` and check what hostname Velocity or Paper actually sees.
-   - If a DDoS proxy or reverse proxy rewrites the Minecraft handshake `serverAddress` to a backend hostname (e.g., `backend.internal` instead of `alice.example.com`), XaliRefer will never see the referrer's subdomain. Configure your proxy provider to pass through the original client virtual host.
+**Problem**: Standalone server logs a missing-forwarding warning and ignores join hostnames, or Velocity network does not pass hostnames to Paper.
+
+**Fix**:
+- **Standalone**: Set `proxy.enabled: false` and restart:
+
+`plugins/XaliRefer/config.yml`:
+```yaml
+proxy:
+  enabled: false
+```
+
+- **Velocity**: Keep `proxy.enabled: true`, install `xali-refer-<version>-velocity.jar` on Velocity, and confirm Paper logs `Velocity forwarding found: referral addresses are read from the proxy plugin`.
+
+### Domain, nested subdomain, or reserved name
+
+**Problem**: Hostname is ignored silently or returns `referral.unknown-referrer`.
+
+**Fix**:
+- Match `domain` to the exact base domain (e.g. `example.com` for `alice.example.com`).
+- Confirm the referrer's name is not in `referral.reserved` (`www`, `play`, `mc` by default).
+- Nested labels (`alice.play.example.com` when `domain: example.com`) are ignored; only one label before `.<domain>` matching `[a-z0-9_]{1,24}` is accepted.
+- Ensure the referrer has joined before (`<prefix>player` or Paper's `hasPlayedBefore()`).
+
+### Already connected, expired window, or lock-in
+
+**Problem**: Switching backend servers does not claim a referral, or the player gets `referral.too-late` / `referral.locked`.
+
+**Fix**:
+- Behind Velocity, the relay sends the virtual host **only on initial connect** (`previousServer == null`). Disconnect and reconnect via `<player>.<domain>`.
+- If `referral.window` (default `1d`) has expired, set `referral.window: "0s"` to remove the limit or run `/refer admin set <player> <referrer>`.
+- If `referral.lock-in: true` blocks switching, run `/refer admin set <player> <referrer>` or `/refer admin reset <player>`.
+
+### External DDoS proxy rewrites hostname
+
+**Problem**: Debug logs show a fixed backend hostname (e.g. `backend.internal`) instead of `<player>.<domain>`.
+
+**Fix**: Configure your proxy provider (**TCPShield**, **Cloudflare Spectrum**, etc.) to preserve the original client virtual host in the Minecraft handshake.
 
 ---
 
 ## Velocity forwarding secret mismatch
 
-**Symptoms**:
-- Velocity logs: `Could not read the forwarding secret, so no referral will be relayed`
-- Paper logs: `proxy.enabled is on, but Velocity forwarding is not set up in config/paper-global.yml, so no referral address will arrive.`
-- With debug on, Paper logs: `Ignored a message from <player> with a missing or wrong signature`
+**Problem**:
+- Velocity logs `Could not read the forwarding secret, so no referral will be relayed`
+- Paper logs `proxy.enabled is on, but Velocity forwarding is not set up in config/paper-global.yml, so no referral address will arrive.`
+- Debug mode logs `Ignored a message from <player> with a missing or wrong signature`
 
-**Fixes**:
-1. Confirm `velocity.toml` uses **modern** forwarding (`player-info-forwarding-mode = "modern"`) and points `forwarding-secret-file` to a readable non-blank secret file (or set the `VELOCITY_FORWARDING_SECRET` environment variable).
-2. Confirm every backend Paper/Folia server has `proxies.velocity.enabled: true` and the **exact same secret** in `config/paper-global.yml` (`proxies.velocity.secret`). Restart Paper after editing `paper-global.yml`.
-3. **Check clock skew**: `SignedFrames` rejects messages whose timestamp differs from the backend server clock by more than **60 seconds**. Synchronize clocks across Velocity and all backend servers with NTP (`timedatectl status` / `chronyc tracking`).
+**Fix**:
+1. Verify modern forwarding and secret file in Velocity (or set `VELOCITY_FORWARDING_SECRET`):
+
+`velocity.toml`:
+```toml
+player-info-forwarding-mode = "modern"
+forwarding-secret-file = "forwarding.secret"
+```
+
+2. Set the exact same secret on every backend Paper/Folia server and restart:
+
+`config/paper-global.yml`:
+```yaml
+proxies:
+  velocity:
+    enabled: true
+    online-mode: true
+    secret: "your-shared-secret"
+```
+
+3. Verify system clocks are within **60 seconds** (`SignedFrames` skew limit) via NTP:
+
+```console
+user $ timedatectl status
+```
+
+*(or `chronyc tracking` when using Chrony)*
 
 ---
 
 ## Referral is open, but never completes
 
-1. **Active time vs. AFK time**:
-   - XaliRefer only credits **active** playtime reported by [XaliPlaytime](https://github.com/Xalitoria/xali-playtime/wiki). If the player is standing still or flagged by XaliPlaytime's AFK-machine checks, no time accrues. Check XaliPlaytime's `counting.*` settings.
-2. **Save interval delay**:
-   - XaliPlaytime hands earned time to XaliRefer every `counting.save-interval` (default `1m`) and on player quit. A referral showing `100%` in `/refer` will complete on the next save flush (or immediately when an admin runs `/xaliplaytime admin save` or `/refer admin redeem <player>`).
-3. **Soft-removed referral**:
-   - Run `/refer admin log player <player>` or `/refer admin list <referrer>`. If the referral is marked `[removed ...]`, it earns no playtime and cannot complete until restored with `/refer admin log restore <player>`.
-4. **Canceled by another plugin or ConditionalEvents**:
-   - Any listener canceling `ReferralCompleteEvent` prevents completion. Check your ConditionalEvents rules or third-party plugins listening to `net.xalitoria.refer.event.ReferralCompleteEvent`.
-5. **Multi-server database not shared**:
-   - If Lobby and Survival each use local SQLite (`xalirefer.db`), a referral claimed on Lobby does not exist on Survival. Switch all servers to one shared MariaDB/MySQL database (see [Installation](Installation#database-setup)).
+### AFK time or save flush delay
+
+**Problem**: Progress stalls or sits at `100%` without completing.
+
+**Fix**:
+- XaliRefer credits only **active** playtime from [XaliPlaytime](https://wiki.xalitoria.com/xali-playtime/). Review XaliPlaytime's `counting.*` AFK settings.
+- XaliPlaytime flushes earned time every `counting.save-interval` (default `1m`) and on quit. Wait for the next flush, or trigger immediately with `/xaliplaytime admin save` or `/refer admin redeem <player>`.
+
+### Soft-removed, canceled, or unshared database
+
+**Problem**: Active playtime is accruing in XaliPlaytime, but the referral never finishes.
+
+**Fix**:
+- Run `/refer admin log player <player>` or `/refer admin list <referrer>`. If marked `[removed ...]`, restore with `/refer admin log restore <player>`.
+- Check ConditionalEvents rules or plugins listening to `net.xalitoria.refer.event.ReferralCompleteEvent` for cancellations.
+- On multi-server networks, replace local SQLite (`xalirefer.db`) with one shared MariaDB/MySQL database (see [Installation](Installation#database-setup)).
 
 ---
 
-## Alt / shared IP questions
+## Alt and shared IP issues
 
-- **My alt wasn't blocked automatically**: This is intentional. XaliRefer allows accounts on shared IPs so households are not blocked unfairly. Use `/refer admin log alts <player>` to review shared IP addresses and `/refer admin log remove <player>` to exclude unfair referrals.
-- **Everyone shows the same IP in `/refer admin log`**: Your proxy (Velocity, HAProxy, TCPShield) is not forwarding real player IPs. Verify Velocity modern forwarding and proxy-protocol settings on your proxy and Paper (`config/paper-global.yml`).
-- **`/refer admin log` says "Nothing logged"**: Confirm `log.enabled: true` in `config.yml`. Existing joins before enabling logging are not backfilled.
-- **Permission denied on `/refer admin log remove`**: Staff need `xalirefer.admin`, `xalirefer.log`, **and** `xalirefer.review` to execute `remove` or `restore`.
+### Alt account was not auto-blocked
+
+**Problem**: Two accounts on the same IP completed a referral.
+
+**Fix**: This is intentional so households and dorm networks are not blocked unfairly. Inspect shared IPs with `/refer admin log alts <player>` and exclude unfair referrals with `/refer admin log remove <player>`.
+
+### Every player shows the same IP
+
+**Problem**: `/refer admin log` records the proxy's IP for all players.
+
+**Fix**: Enable Velocity modern forwarding and check proxy-protocol settings on Velocity, HAProxy, or TCPShield and in `config/paper-global.yml`.
+
+### `/refer admin log` reports "Nothing logged"
+
+**Problem**: No IP records appear.
+
+**Fix**: Confirm `log.enabled: true` in `config.yml` (joins recorded while disabled are not backfilled):
+
+`plugins/XaliRefer/config.yml`:
+```yaml
+log:
+  enabled: true
+```
+
+### Permission denied on `remove` or `restore`
+
+**Problem**: Staff with `xalirefer.review` cannot run `/refer admin log remove <player>`.
+
+**Fix**: Grant all three required nodes (`xalirefer.admin`, `xalirefer.log`, and `xalirefer.review`). See [Commands and Permissions](Commands-and-Permissions#quick-luckperms-setup):
+
+```text
+lp group admin permission set xalirefer.admin true
+lp group admin permission set xalirefer.log true
+lp group admin permission set xalirefer.review true
+```
 
 ---
 
 ## Incoming webhook server refuses to start
 
-- XaliRefer refuses to bind the incoming HTTP server if `webhooks.incoming.auth.type` is `none` or if the credentials for `bearer`, `header`, `basic`, or `hmac-sha256` are blank. Configure valid credentials and run `/refer admin reload`.
-- For `hmac-sha256`, ensure your client signs the exact string `v1\n<METHOD>\n<raw-path-and-query>\n<body>` (including query parameters) and sends `X-XaliRefer-Timestamp` within `max-timestamp-skew-seconds` (default `300`).
+**Problem**: Enabling `webhooks.incoming` fails on startup or reload.
+
+**Fix**:
+- XaliRefer refuses `auth.type: none` and blank credentials. Configure a valid auth scheme and run `/refer admin reload`:
+
+`plugins/XaliRefer/config.yml`:
+```yaml
+webhooks:
+  incoming:
+    enabled: true
+    host: "127.0.0.1"
+    port: 8194
+    auth:
+      type: "bearer"
+      token: "replace-with-a-long-random-token"
+```
+
+- For `hmac-sha256`, sign `v1\n<METHOD>\n<raw-path-and-query>\n<body>` (including query parameters) and send `X-XaliRefer-Timestamp` within `max-timestamp-skew-seconds` (default `300`).
 
 ---
 
 ## Placeholders return empty or stale values
 
-- Confirm **PlaceholderAPI** is installed and run `/papi list` to verify `xrefer` is registered.
-- `%xrefer_position%` and `%xrefer_top_*%` update every `leaderboard.refresh` (default `5m`) and immediately after local/Redis mutations. Enable [Redis](Configuration#redis-redis) if you want cross-server mutations reflected immediately on all servers.
-- Offline player placeholders (`%xrefer_status%`, `%xrefer_playtime%`, `%xrefer_progress%`) return empty on the very first lookup while the cache loads asynchronously in the background—they never block the server thread.
+**Problem**: `%xrefer_...%` placeholders appear raw, empty, or outdated.
+
+**Fix**:
+- Run `/papi list` and confirm `xrefer` is registered.
+- `%xrefer_position%` and `%xrefer_top_*%` refresh every `leaderboard.refresh` (default `5m`) and on local/Redis mutations. Enable [Redis](Configuration#redis) for immediate cross-server updates.
+- Offline lookups (`%xrefer_status%`, `%xrefer_playtime%`, `%xrefer_progress%`) return empty on the first call while loading asynchronously in the background.

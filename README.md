@@ -458,3 +458,7 @@ user $ scripts/xali test refer
 - [Velocity modern forwarding](https://docs.papermc.io/velocity/player-information-forwarding) — the secret the proxy signs with
 - [PlaceholderAPI](https://wiki.placeholderapi.com/) — the placeholders
 - [ConditionalEvents](https://ajneb97.gitbook.io/conditionalevents/) — custom Bukkit event automation
+
+## License
+
+Copyright (C) 2026 Xalitoria. Licensed under the **GNU General Public License v3.0 or later** (`GPL-3.0-or-later`), see [`LICENSE`](LICENSE). The `api` module is licensed under the **GNU Lesser General Public License v3.0 or later** (`LGPL-3.0-or-later`), see [`api/LICENSE`](api/LICENSE).

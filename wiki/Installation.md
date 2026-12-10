@@ -102,22 +102,22 @@ On multi-server networks, enabling `redis` in `config.yml` adds instant cross-se
 
 ## Building from source
 
-XaliRefer lives in the [xali-refer](https://github.com/Xalitoria/xali-refer) repository (part of the Xali multi-module Gradle workspace).
+XaliRefer lives in the [xali-refer](https://github.com/Xalitoria/xali-refer) repository and builds with the Gradle wrapper and Java 25:
 
 ```console
 user $ git clone https://github.com/Xalitoria/xali-refer.git
 user $ cd xali-refer
-user $ ./gradlew :refer:paper:shadowJar :refer:velocity:shadowJar
+user $ ./gradlew :paper:shadowJar :velocity:shadowJar
 ```
 
-Built jars are output to `build/libs/refer/`:
-- `xali-refer-<version>-paper.jar` — Paper/Folia plugin (bundles `refer/api` and `refer/common`).
-- `xali-refer-<version>-velocity.jar` — Velocity relay plugin (bundles `refer/common`).
+Built jars are output to:
+- `paper/build/libs/xali-refer-<version>-paper.jar` — Paper/Folia plugin (bundles `api` and `common`).
+- `velocity/build/libs/xali-refer-<version>-velocity.jar` — Velocity relay plugin (bundles `common`).
 
 To run the unit and integration test suite without a live server:
 
 ```console
-user $ ./gradlew :refer:test
+user $ ./gradlew test
 ```
 
 ## Removal

@@ -1,56 +1,56 @@
 # Network and Domains
 
-XaliRefer identifies referrals from the hostname a player connects with. This page covers DNS setup, hostname parsing, creator join domains, standalone vs. Velocity routing, database and Redis sync, and IP-based alt review.
+XaliRefer recognizes referrals from the address a player types to join your server. This page covers DNS records, how hostnames are parsed, creator join links, single-server vs. Velocity setups, Redis sync, and IP-based alt review.
 
-## Referral domain tracking
+## Referral Domain Tracking
 
-Each player's referral address is `<player>.<domain>` (for example, `audizian.xalitoria.com` when `domain: xalitoria.com`). Players copy their address with `/refer ip` or the shipped XaliMenu `xalirefer:share` button.
+Every player gets a personal address shaped like `<player>.<domain>` (such as `audizian.example.com` when `domain: "example.com"`). Players can copy their link in game using `/refer ip` or the share button in the XaliMenu GUI.
 
-### DNS setup
+### DNS Setup
 
-Add a **wildcard DNS record** at your DNS provider so every `<player>.<domain>` resolves to your proxy or server:
+Create a **wildcard DNS record** at your DNS provider so every `<player>.<domain>` points to your proxy or server:
 
 | Type | Host / Name | Target | Purpose |
 |---|---|---|---|
-| `A` *(or `CNAME`)* | `*` | `<proxy-or-server-IP>` | Routes every `<player>.<domain>` to your Minecraft endpoint. |
-| `A` *(optional)* | `@` / `play` | `<proxy-or-server-IP>` | Keeps the normal server address working. |
+| `A` *(or `CNAME`)* | `*` | `<proxy-or-server-IP>` | Routes every `<player>.<domain>` to your Minecraft server or proxy. |
+| `A` *(optional)* | `@` / `play` | `<proxy-or-server-IP>` | Keeps your main server address working too. |
 
 > [!NOTE]
-> Minecraft sends the typed hostname in the handshake packet. Wildcard SRV records (`_minecraft._tcp.*`) are not supported by many DNS providers; using port `25565` with a wildcard `A` record is the most reliable setup.
+> Minecraft sends the exact hostname typed by the player when connecting. Many DNS providers do not support wildcard SRV records (special DNS records that set a custom port for every subdomain), so running on default port `25565` with a wildcard `A` record is the most reliable setup.
 
 > [!WARNING]
-> Behind DDoS proxies (**TCPShield**, **Cloudflare Spectrum**, etc.), pass through the original client virtual host and real IP address. Rewriting the handshake hostname to a fixed backend domain hides `<player>.<domain>` from XaliRefer.
+> If you use a DDoS-protection proxy (a service that sits in front of your server to filter attacks, like **TCPShield** or **Cloudflare Spectrum**), make sure it forwards the original client hostname and real player IP address. Rewriting the hostname to a fixed backend domain hides `<player>.<domain>` from XaliRefer.
 
-### Hostname parsing rules
+### How Hostnames Are Parsed
 
-`ReferralService.referrerName(host, domain)` parses incoming hostnames in five steps:
+When a player connects, XaliRefer cleans and checks the address in five steps:
 
-1. Trims whitespace and converts to lowercase.
-2. Strips trailing `:port` and trailing DNS dot (`.`).
-3. Verifies the hostname ends with `.<domain>` (case-insensitive; leading/trailing dots in `config.yml`'s `domain` are normalized).
-4. Extracts the single label immediately before `.<domain>` and matches it against `^[a-z0-9_]{1,24}$`:
-   - `Audizian.Xalitoria.COM` → `audizian`
-   - `audizian.xalitoria.com:25565` → `audizian`
-   - `audizian.xalitoria.com.` → `audizian`
-   - `xalitoria.com` (bare domain) → ignored
-   - `a.b.xalitoria.com` (nested subdomain containing a dot) → ignored
+1. Removes extra spaces and converts everything to lowercase.
+2. Strips any `:port` at the end and any trailing dot (`.`).
+3. Checks that the address ends with `.<domain>`.
+4. Takes the single word directly before `.<domain>` and checks that it looks like a valid Minecraft name (1–24 letters, numbers, or underscores):
+   - `Audizian.Example.COM` → `audizian`
+   - `audizian.example.com:25565` → `audizian`
+   - `audizian.example.com.` → `audizian`
+   - `example.com` (main domain only) → ignored
+   - `a.b.example.com` (extra dot in front) → ignored
    - `audizian.otherdomain.com` → ignored
-5. Ignores labels listed in `referral.reserved` (default: `www`, `play`, `mc`) silently with no chat message.
+5. Silently ignores names listed under `referral.reserved` (default `www`, `play`, `mc`) without sending any chat message.
 
-### Domain configuration examples
+### Domain Configuration Examples
 
-#### Standard root domain (`<player>.example.com`)
+#### Standard Root Domain (`<player>.example.com`)
 
-Players and creators share `<username>.example.com` (for example, `alexplays.example.com`):
+Players and creators share `<username>.example.com` (like `alexplays.example.com`):
 
 **File:** `plugins/XaliRefer/config.yml`
 ```yaml
-domain: "example.com" # Matches <username>.example.com
+domain: "example.com"          # Matches <username>.example.com
 
 referral:
   window: "1d"
   lock-in: true
-  # Non-player subdomains to ignore so joins never warn "unknown referrer"
+  # Normal subdomains to ignore so players never see "unknown referrer"
   reserved:
     - "www"
     - "play"
@@ -62,16 +62,16 @@ referral:
     - "beta"
 ```
 
-#### Dedicated referral or creator subdomain (`<creator>.play.example.com`)
+#### Dedicated Creator Subdomain (`<creator>.play.example.com`)
 
-To keep the root domain (`example.com`) separate and host referral/creator links under a subdomain, add a wildcard DNS record for `*.play` pointing to your proxy or server and set `domain` to `play.example.com`:
+To keep your main root domain separate, add a wildcard DNS record for `*.play` and set `domain` to `play.example.com`:
 
 **File:** `plugins/XaliRefer/config.yml`
 ```yaml
-domain: "play.example.com" # Matches <creator>.play.example.com (e.g. alexplays.play.example.com)
+domain: "play.example.com"     # Matches <creator>.play.example.com
 
 referral:
-  window: "2d"             # 48-hour claim window for incoming viewers
+  window: "2d"                 # 48-hour claim window for incoming viewers
   lock-in: true
   reserved:
     - "www"
@@ -81,32 +81,27 @@ referral:
 ```
 
 > [!TIP]
-> Put the player's or creator's Minecraft username **first** (`<creator>.<domain>`). Because XaliRefer parses only the single label before `.<domain>`, nested hostnames such as `play.creator.example.com` are ignored when `domain` is `example.com` (and if `domain` were `creator.example.com`, `play.creator.example.com` would look up username `play`, which is reserved by default). Add all non-player subdomains (`lobby`, `eu`, `na`, `store`, `beta`) to `referral.reserved`.
+> Always put the player's or creator's username **first** (`<creator>.<domain>`). XaliRefer only checks the single label right before `.<domain>`, so extra prefixes like `play.creator.example.com` are ignored when `domain` is `example.com`. Add all non-player subdomains (`lobby`, `eu`, `na`, `store`, `beta`) to `referral.reserved`.
 
----
+## Deployment Modes
 
-## Standalone vs. Velocity architecture
+### Single Server
 
-### Standalone (`proxy.enabled: false`)
+Set `proxy.enabled: false` in `plugins/XaliRefer/config.yml`. Paper or Folia reads the hostname directly when the player logs in, logs their join IP if `log.enabled: true`, and checks whether they claimed a referral.
 
-1. `PlayerListener` stores `AsyncPlayerPreLoginEvent.hostname` for allowed logins in a bounded in-memory map (`MAX_PENDING = 256`).
-2. On `PlayerJoinEvent`, XaliRefer loads arrival state, logs the IP if `log.enabled: true`, and passes the hostname to `ReferralService.refer(...)`.
+### Multi-Server Network
 
-### Velocity (`proxy.enabled: true`)
+Behind Velocity, backend servers only see the proxy connection. Install `xali-refer-<version>-velocity.jar` on Velocity and keep `proxy.enabled: true` on every backend Paper/Folia server.
 
-Backend servers behind Velocity only see the proxy connection. `xali-refer-<version>-velocity.jar` relays the client's virtual host over a signed channel:
-
-```
-Client connects to "audizian.example.com"
+```text
+Player connects to "audizian.example.com"
         │
         ▼
 ┌───────────────────────────────────────────┐
 │ Velocity Proxy (xali-refer-velocity.jar)  │
-│  • Reads player.virtualHost on initial    │
-│    ServerPostConnectEvent (prev == null)  │
-│  • Seals Joined(uuid, host) with          │
-│    HMAC-SHA256 + timestamp (SignedFrames) │
-│  • Blocks client-originated frames on     │
+│  • Reads join address on initial connect  │
+│  • Signs message with HMAC-SHA256 + nonce │
+│  • Blocks spoofed client messages on      │
 │    channel "xalirefer:main"               │
 └─────────────────────┬─────────────────────┘
                       │ Plugin message: xalirefer:main
@@ -115,37 +110,30 @@ Client connects to "audizian.example.com"
 │ Paper / Folia (xali-refer-paper.jar)      │
 │  • Reads Velocity secret from             │
 │    config/paper-global.yml                │
-│  • Verifies HMAC-SHA256, version (1),     │
-│    ±60s clock skew, and player UUID match │
-│  • Runs ReferralService.refer(player,host)│
+│  • Verifies v2 signature, channel, nonce, │
+│    60s window, and matching player UUID   │
+│  • Registers the referral                 │
 └───────────────────────────────────────────┘
 ```
 
-Security and routing rules:
-- **Initial connect only**: Velocity relays the virtual host only when `event.previousServer == null`, not on backend server switches.
-- **Anti-spoofing (`SignedFrames`)**: Every frame on `xalirefer:main` carries a 32-byte HMAC-SHA256 signature, 1-byte protocol version (`1`), and 8-byte UTC epoch-ms timestamp signed with Velocity's modern forwarding secret.
-  - Missing, invalid, or wrong-secret signatures are discarded silently.
-  - Timestamps skewed by more than **60 seconds** are rejected to prevent replay attacks.
-  - Paper verifies `joined.player == player.uniqueId`.
-  - Velocity intercepts `PluginMessageEvent` on `xalirefer:main` so clients cannot inject frames.
-  - Hostnames longer than `255` characters (`Protocol.MAX_HOST`) are dropped.
+Security and routing details:
 
----
+- **First connect only:** Velocity only relays the join address when a player first enters the proxy, not when switching between backend servers.
+- **v2 signed messages:** Every message on `xalirefer:main` uses v2 signed frames signed with your Velocity forwarding secret. Each message includes channel binding (locking it to `xalirefer:main`), a random nonce (a one-time random number), and 60-second replay protection.
+- **Spoofing protection:** Missing or invalid signatures are dropped silently, and timestamps outside 60 seconds or reused nonces are rejected. Paper also confirms the player UUID matches. Velocity blocks players from sending messages on `xalirefer:main`, and hostnames over 255 characters are ignored.
 
-## Multi-server database sharing
+## Multi-Server Database Sharing
 
-When all backend servers share one MariaDB or MySQL database (`database.type: mariadb` or `mysql`):
+When every backend server connects to the same MariaDB or MySQL database:
 
 - A player can claim a referral on Lobby, earn active playtime on Survival, and complete on Skyblock.
-- Playtime increments run atomically in SQL (`playtime = playtime + millis`).
-- Completion uses a guarded `UPDATE ... WHERE redeemed IS NULL AND removed IS NULL` (checking `expectedReferrer` and `minPlaytimeMillis`), ensuring single completion across the network.
-- `completion.commands` execute on whichever server completes the referral.
+- Playtime updates add safely without overwriting other servers.
+- Referrals can only complete **once** across the whole network, even if two servers save at the same instant.
+- `completion.commands` run on whichever server finishes the referral.
 
----
+## Cross-Server Sync with Redis
 
-## Cross-server sync with Redis
-
-Point all backend servers at the same Redis instance and `redis.prefix` (default `xalirefer`) to synchronize state in real time.
+Point every backend server at the same Redis server and `redis.prefix` (default `xalirefer`) for instant updates across your network:
 
 **File:** `plugins/XaliRefer/config.yml`
 ```yaml
@@ -156,27 +144,34 @@ redis:
   username: ""
   password: "redis-password"
   ssl: false
-  prefix: "xalirefer" # Change if separate networks share one Redis server
+  prefix: "xalirefer"          # Change if separate networks share one Redis server
 ```
 
-| Feature | Channel / key | Behavior |
-|---|---|---|
-| Cache and leaderboard sync | `<prefix>:events` | Broadcasts `CLAIMED`, `SWITCHED`, `COMPLETED`, `REMOVED`, `RESTORED`, `RESET`, and `BONUS_CHANGED` so every server invalidates caches and refreshes leaderboards. |
-| Cross-server completion alerts | `<prefix>:events` (`COMPLETED`) | When a referral finishes on Survival while the referrer is on Lobby, Lobby atomically claims the announcement (`ReferralRepository.claimAnnouncement`) and notifies them immediately. |
-| Shared language sync | `<prefix>:messages` (`VersionedHash`) | Syncs `language/<language>.yml` changes in memory across servers using Redis's server clock (newest save wins) without overwriting local files on disk. |
+| Feature | Behavior |
+|---|---|
+| Cache and leaderboard sync | Broadcasts claims, switches, completions, removals, restores, resets, and bonus edits so every server clears affected caches right away. Completions, removals, restores, resets, and bonus edits also refresh leaderboards right away — claims and switches clear caches only. |
+| Cross-server completion alerts | If a referral completes on Survival while the referrer is playing on Lobby, Lobby sends them the completion message right away. |
+| Shared language sync | Publishes `language/<language>.yml` on Redis startup and `/refer admin reload` (not automatically when you save the file — there is no file watcher). Receiving servers apply updates in memory (newest copy wins) without overwriting files on disk. |
 
-If Redis disconnects, XaliRefer logs one warning, continues running against the database and local caches, and reconnects with exponential backoff (1s up to 30s).
+If Redis goes offline, XaliRefer logs one warning, keeps working with the shared database, and automatically reconnects in the background (waiting between 1 second and 30 seconds between tries).
 
----
+## Alt Policy and IP Logging
 
-## Alt policy and IP logging
-
-XaliRefer **does not hard-block** referrals from shared IP addresses, avoiding false positives for households, roommates, and dorm networks.
+XaliRefer **does not auto-block** referrals from shared IP addresses, so siblings, roommates, and dorm players are not punished unfairly.
 
 When `log.enabled: true` (default):
-- Every join records `(player_uuid, normalized_ip, last_name, first_seen, last_seen)` in `<prefix>ip` (IPv6 addresses normalize to full lowercase form without zone IDs, so `::1` matches `0:0:0:0:0:0:0:1`).
-- Staff with `xalirefer.admin` and `xalirefer.log` inspect accounts via `/refer admin log player`, `/refer admin log alts`, and `/refer admin log ip`.
-- Staff with `xalirefer.review` remove or restore unfair referrals via `/refer admin log remove` and `/refer admin log restore`.
+
+- Every join records the player's IP address along with their first-seen and last-seen times (IPv6 addresses are saved in one standard format so short and full versions match reliably).
+- Staff with `xalirefer.admin` and `xalirefer.log` can inspect accounts using `/refer admin log player`, `/refer admin log alts`, and `/refer admin log ip`.
+- Staff with `xalirefer.review` can exclude or restore referrals using `/refer admin log remove` and `/refer admin log restore`.
+
+**What you see in-game for `/refer admin log alts Steve`:**
+
+```text
+XALIREFER > Steve's alts (1/1)
+  AltSteve - last 2026-04-12 18:40 - completed 2026-04-12 18:10 after 2 hours - on 203.0.113.42
+  RoommateAlex - last 2026-04-11 21:05 - 45 minutes/2 hours played - on 203.0.113.42
+```
 
 > [!NOTE]
-> `/refer admin log alts` reads at most `1,000` sighting rows (`IpRepository.ALT_ROWS`) to limit database load on shared proxy or CGNAT addresses.
+> `/refer admin log alts` checks up to `1,000` recent IP sightings per query so shared proxies or mobile carrier networks never overload your database.

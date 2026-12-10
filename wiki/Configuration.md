@@ -1,52 +1,52 @@
 # Configuration
 
-XaliRefer reads YAML files from `plugins/XaliRefer/`. Missing files are created with commented defaults; existing files are never overwritten on startup or reload.
+XaliRefer loads its YAML files from `plugins/XaliRefer/`. Missing files are generated with helpful comments, and **your edits are never overwritten** on startup or reload.
 
 > [!TIP]
-> After upgrading, new keys use their default values automatically. To view all current defaults and comments, temporarily rename `config.yml` and run `/refer admin reload`.
+> After updating XaliRefer, new keys use built-in defaults automatically. To see all fresh comments and defaults, temporarily rename `config.yml` and run `/refer admin reload`.
 
-## Files
+## Configuration Files
 
 | Path | Purpose |
 |---|---|
-| `plugins/XaliRefer/config.yml` | Core plugin settings (domain, claim rules, playtime goal, rewards, leaderboards, menus, IP log, database, Redis, webhooks, proxy). |
-| `plugins/XaliRefer/language/<language>.yml` | Chat messages, headers, footers, period names, and duration words (default: `en-us.yml`). |
-| `plugins/XaliRefer/menus/refer.conf` | Shipped XaliMenu hub (`xalirefer:refer`). Created when XaliMenu is installed and `menu.write-menus: true`. |
-| `plugins/XaliRefer/menus/top.conf` | Shipped XaliMenu leaderboard (`xalirefer:top`). |
-| `plugins/XaliRefer/xalirefer.db` | Local SQLite database (when `database.type: sqlite`). |
+| `plugins/XaliRefer/config.yml` | Main settings (domain, claim rules, playtime goal, rewards, leaderboards, menus, IP log, database, Redis, webhooks, and proxy). |
+| `plugins/XaliRefer/language/<language>.yml` | Chat messages, headers, footers, period names, and time unit words (`en-us.yml` by default). |
+| `plugins/XaliRefer/menus/refer.conf` | Default XaliMenu hub (`xalirefer:refer`). Created when XaliMenu is installed and `menu.write-menus: true`. |
+| `plugins/XaliRefer/menus/top.conf` | Default XaliMenu leaderboard (`xalirefer:top`). |
+| `plugins/XaliRefer/xalirefer.db` | Local SQLite database file (when `database.type: sqlite`). |
 
-### Duration syntax
+### Duration Syntax
 
-Duration keys (`referral.window`, `playtime.requirement`, `leaderboard.refresh`) accept `d` (days), `h` (hours), `m` (minutes), `s` (seconds), and space-separated combinations such as `1h 30m` or `2d 12h`.
+Duration keys (`referral.window`, `playtime.requirement`, `leaderboard.refresh`) accept `d` (days), `h` (hours), `m` (minutes), `s` (seconds), and combinations like `1h 30m` or `2d 12h`.
 
-Invalid settings disable the plugin on startup with the offending key name. During `/refer admin reload`, invalid files are rejected and the active configuration remains unchanged.
+If a setting is invalid, XaliRefer disables itself on startup and logs the exact key to fix. During `/refer admin reload`, bad configs are rejected safely and your active settings stay running.
 
----
+## Starter Configurations
 
-## Example configurations
+### Single Server
 
-### Single server (Paper/Folia + SQLite)
+Paper or Folia server with local SQLite:
 
 **File:** `plugins/XaliRefer/config.yml`
 ```yaml
 debug: false
 language: "en-us"
-domain: "example.com"
+domain: "example.com"           # Players share <name>.example.com
 
 proxy:
-  enabled: false # Standalone server: read join hostnames directly from Paper
+  enabled: false                # Standalone server: read join addresses directly
 
 referral:
-  window: "1d"
-  lock-in: true
-  reserved:
+  window: "1d"                  # New players have 24 hours to claim a referral
+  lock-in: true                 # Lock players to their first referrer
+  reserved:                     # Normal addresses that should never trigger referrals
     - "www"
     - "play"
     - "mc"
     - "store"
 
 playtime:
-  requirement: "2h"
+  requirement: "2h"             # Active playtime required to finish a referral
 
 completion:
   commands:
@@ -67,7 +67,7 @@ menu:
   write-menus: true
 
 log:
-  enabled: true
+  enabled: true                 # Log join IPs so staff can review alts
 
 database:
   type: "sqlite"
@@ -76,9 +76,9 @@ database:
     filename: "xalirefer.db"
 ```
 
-### Multi-server network (Velocity + MariaDB + Redis)
+### Multi-Server Network
 
-Use the same database, Redis, and proxy settings on every backend Paper/Folia server.
+Use the same database, Redis, and proxy settings on every backend Paper/Folia server behind Velocity:
 
 **File:** `plugins/XaliRefer/config.yml`
 ```yaml
@@ -87,7 +87,7 @@ language: "en-us"
 domain: "example.com"
 
 proxy:
-  enabled: true # Read signed join hostnames from xali-refer-velocity.jar
+  enabled: true                 # Read signed join addresses from Velocity
 
 referral:
   window: "1d"
@@ -124,7 +124,7 @@ log:
   enabled: true
 
 database:
-  type: "mariadb" # Use mariadb (not mysql) for MariaDB servers
+  type: "mariadb"               # Use mariadb (not mysql) for MariaDB
   table-prefix: "xalirefer_"
   mysql:
     host: "127.0.0.1"
@@ -136,7 +136,7 @@ database:
     pool-size: 10
 
 redis:
-  enable: true
+  enable: true                  # Optional instant sync across servers
   host: "127.0.0.1"
   port: 6379
   username: ""
@@ -145,35 +145,35 @@ redis:
   prefix: "xalirefer"
 ```
 
----
+## Main Config Reference
 
-## `config.yml` reference
+Settings in `plugins/XaliRefer/config.yml`.
 
-### General and domain tracking
-
-| Key | Default | Behavior |
-|---|---|---|
-| `debug` | `false` | Enables verbose debug logging. Also toggled with `/refer admin debug`. |
-| `language` | `en-us` | Selects `plugins/XaliRefer/language/<language>.yml` and the locale used by `SafeFiller` for numbers and durations. |
-| `domain` | `xalitoria.com` | Base domain for referral addresses (`<player>.<domain>`). Must be non-blank and must not start with `.`. |
-| `proxy.enabled` | `true` | `true` reads hostnames from the signed Velocity relay (`xalirefer:main`). `false` reads hostnames directly from Paper's `AsyncPlayerPreLoginEvent`. |
-
-### Referral claim rules
+### General and Domain Tracking
 
 | Key | Default | Behavior |
 |---|---|---|
-| `referral.window` | `1d` | Maximum time after first join to claim a referral (uses the earlier of Paper's `firstPlayed` and `player.first_seen`). Set to `0s` for no limit. |
-| `referral.lock-in` | `true` | `true` locks a player to their first valid referrer. `false` allows switching to another valid referrer before completion and **resets referral playtime to `0`**. |
-| `referral.reserved` | `["www", "play", "mc"]` | Subdomain labels ignored as normal server addresses. Creates no referral and sends no message. Players with a reserved username cannot be referred to. |
+| `debug` | `false` | Turns on detailed debug logs. You can also toggle it live with `/refer admin debug`. |
+| `language` | `en-us` | Loads `plugins/XaliRefer/language/<language>.yml` and formats numbers and durations for that locale. |
+| `domain` | `xalitoria.com` | Base domain for referral addresses (`<player>.<domain>`). Must not be blank or start with `.`. |
+| `proxy.enabled` | `true` | `true` reads join addresses from the signed Velocity relay. `false` reads join addresses directly on Paper/Folia. Requires a full server restart to change. |
 
-### Active playtime and completion
+### Referral Claim Rules
 
 | Key | Default | Behavior |
 |---|---|---|
-| `playtime.requirement` | `2h` | Active playtime required from XaliPlaytime before completion. Must be greater than `0s`. AFK rules are set in [XaliPlaytime](https://wiki.xalitoria.com/xali-playtime/). |
+| `referral.window` | `1d` | How long after their first join a new player can claim a referral. Set to `0s` to allow claims at any time. |
+| `referral.lock-in` | `true` | `true` locks a player to their first valid referrer. `false` lets them switch before finishing, **resetting their referral playtime to `0`**. |
+| `referral.reserved` | `["www", "play", "mc"]` | Subdomains ignored as normal server addresses (no referral, no chat warning). Players whose username is in this list cannot be referred to. |
+
+### Active Playtime and Completion
+
+| Key | Default | Behavior |
+|---|---|---|
+| `playtime.requirement` | `2h` | Active playtime needed from XaliPlaytime before the referral completes. Must be greater than `0s`. AFK rules live in [XaliPlaytime](https://wiki.xalitoria.com/xali-playtime/). |
 | `completion.commands` | `[]` | Console commands run on the completing server. Supports `{player}`, `{player_uuid}`, `{referrer}`, and `{referrer_uuid}`. Leading `/` is stripped automatically. |
 
-**File:** `plugins/XaliRefer/config.yml`
+**File:** `plugins/XaliRefer/config.yml` (excerpt)
 ```yaml
 completion:
   commands:
@@ -186,61 +186,63 @@ completion:
 
 | Key | Default | Behavior |
 |---|---|---|
-| `leaderboard.refresh` | `5m` | Interval for reloading all period snapshots from the database. Must be greater than `0s`. Also refreshes at midnight (`nextBoundary`) and after local/Redis changes. |
-| `leaderboard.per-page` | `10` | Entries per page in `/refer top`, `/refer list`, and paginated admin commands. Minimum `1`. |
-| `leaderboard.time-zone` | `""` | IANA time zone (e.g. `America/New_York`, `Europe/Paris`) for calendar periods (`day`, `week`, `month`, `year`). Empty uses the JVM time zone. |
-| `leaderboard.week-starts-on` | `monday` | First day of a calendar week (`monday` for ISO 8601, `sunday`, `saturday`, etc.). |
+| `leaderboard.refresh` | `5m` | How often all 9 period leaderboards reload from the database (`> 0s`). Also refreshes at midnight and after local or Redis completion, removal, restore, reset, or bonus updates (Redis claims and switches clear caches without rebuilding leaderboards). |
+| `leaderboard.per-page` | `10` | Rows per page in `/refer top`, `/refer list`, and paged admin commands (`>= 1`). |
+| `leaderboard.time-zone` | `""` | Time zone (like `America/New_York` or `Europe/Paris`) for daily, weekly, monthly, and yearly boards. Blank uses the server's system time zone. |
+| `leaderboard.week-starts-on` | `monday` | First day of the weekly leaderboard (`monday` through `sunday`). |
 
-### XaliMenu integration
-
-| Key | Default | Behavior |
-|---|---|---|
-| `menu.enabled` | `true` | Enables XaliMenu integration when XaliMenu is installed. |
-| `menu.main` | `xalirefer:refer` | Menu ID or name opened by `/refer menu` (and `/refer` when `menu.open-on-root: true`). |
-| `menu.top` | `xalirefer:top` | Leaderboard menu ID or name opened by `/refer menu top`. |
-| `menu.open-on-root` | `false` | When `true` and XaliMenu is installed, `/refer` with no arguments opens `menu.main` instead of printing chat info. |
-| `menu.write-menus` | `true` | Writes missing shipped menus into `plugins/XaliRefer/menus/`. Existing files are replaced only via `/refer admin menus reset [refer\|top]`. |
-
-### Join-address log
+### XaliMenu Integration
 
 | Key | Default | Behavior |
 |---|---|---|
-| `log.enabled` | `true` | Records each player's normalized join IP in `<prefix>ip` for staff review via `/refer admin log`. Setting `false` stops new entries while keeping existing rows. |
+| `menu.enabled` | `true` | Enables XaliMenu integration when [XaliMenu](https://wiki.xalitoria.com/xali-menu/) is installed. |
+| `menu.main` | `xalirefer:refer` | Menu opened by `/refer menu` (and `/refer` when `menu.open-on-root: true`). |
+| `menu.top` | `xalirefer:top` | Menu opened by `/refer menu top`. |
+| `menu.open-on-root` | `false` | When `true` and XaliMenu is installed, `/refer` opens `menu.main` instead of printing chat lines. |
+| `menu.write-menus` | `true` | Writes missing default menus into `plugins/XaliRefer/menus/`. Existing files are replaced only by `/refer admin menus reset [refer\|top]`. |
+
+### Join-Address Log
+
+| Key | Default | Behavior |
+|---|---|---|
+| `log.enabled` | `true` | Saves each player's join IP address so staff can review suspected alts with `/refer admin log`. Turning it `false` stops new logs while keeping old records. |
 
 ### Database
 
+Changing any `database.*` setting requires a **full server restart** (`/refer admin reload` does not reconnect the database).
+
 | Key | Default | Behavior |
 |---|---|---|
-| `database.type` | `sqlite` | Backend: `sqlite`, `mariadb`, or `mysql`. Use `mariadb` for MariaDB servers. |
-| `database.table-prefix` | `xalirefer_` | Prefix for all tables (`[A-Za-z0-9_]*`). Requires restart; changing it points at new empty tables. |
-| `database.sqlite.filename` | `xalirefer.db` | SQLite file path inside `plugins/XaliRefer/`. |
-| `database.mysql.host` | `localhost` | Remote MariaDB/MySQL host. |
+| `database.type` | `sqlite` | `sqlite`, `mariadb`, or `mysql`. Use `mariadb` for MariaDB servers. |
+| `database.table-prefix` | `xalirefer_` | Prefix for all four tables (letters, digits, underscores only). |
+| `database.sqlite.filename` | `xalirefer.db` | SQLite filename inside `plugins/XaliRefer/`. |
+| `database.mysql.host` | `localhost` | Remote MariaDB or MySQL host. |
 | `database.mysql.port` | `3306` | Remote database port. |
-| `database.mysql.database` | `xalirefer` | Database / schema name. |
-| `database.mysql.username` | `root` | Database user. |
+| `database.mysql.database` | `xalirefer` | Database name. |
+| `database.mysql.username` | `root` | Database username. |
 | `database.mysql.password` | `""` | Database password. |
-| `database.mysql.use-ssl` | `false` | Enables TLS/SSL (`sslMode=verify-full` for MariaDB, `useSSL=true` for MySQL). |
-| `database.mysql.pool-size` | `10` | Maximum HikariCP connection pool size. |
+| `database.mysql.use-ssl` | `false` | Encrypts database connections with TLS/SSL. |
+| `database.mysql.pool-size` | `10` | Maximum simultaneous database connections. |
 
 ### Redis
 
 | Key | Default | Behavior |
 |---|---|---|
-| `redis.enable` | `false` | Enables Redis pub/sub for cross-server cache invalidation, completion notifications, and shared language syncing. |
-| `redis.host` | `localhost` | Redis hostname. |
-| `redis.port` | `6379` | Redis port (`1..65535`). |
-| `redis.username` | `""` | Optional Redis ACL username. |
+| `redis.enable` | `false` | Enables Redis sync for instant cache updates, cross-server completion notices, and shared language files. |
+| `redis.host` | `localhost` | Redis server host. |
+| `redis.port` | `6379` | Redis port (`1`–`65535`). |
+| `redis.username` | `""` | Optional Redis username (for Redis ACL access-control accounts). |
 | `redis.password` | `""` | Optional Redis password. |
-| `redis.ssl` | `false` | Connects over TLS (`rediss`). |
-| `redis.prefix` | `xalirefer` | Key and channel prefix (`<prefix>:events`, `<prefix>:messages`). Must not be blank. Change to isolate separate networks sharing one Redis server. |
+| `redis.ssl` | `false` | Encrypts the Redis connection with TLS (`rediss://`). |
+| `redis.prefix` | `xalirefer` | Prefix separating XaliRefer keys from other plugins or networks on the same Redis server. |
 
 ### Webhooks
 
-#### Outgoing webhooks
+#### Outgoing Webhooks
 
-Example Discord webhook for completed referrals and raffle draws:
+Example Discord webhook for finished referrals and raffle winners:
 
-**File:** `plugins/XaliRefer/config.yml`
+**File:** `plugins/XaliRefer/config.yml` (excerpt)
 ```yaml
 webhooks:
   outgoing:
@@ -259,56 +261,109 @@ webhooks:
 
 | Key | Default | Behavior |
 |---|---|---|
-| `webhooks.outgoing.enabled` | `false` | Enables async HTTP/HTTPS event delivery. |
-| `webhooks.outgoing.url` | `""` | Target `https://` URL (or Discord webhook URL when `format: discord`). |
-| `webhooks.outgoing.allow-insecure-http` | `false` | Permits plain `http://` URLs (local or internal services only). |
-| `webhooks.outgoing.format` | `json` | Payload format: `json` (structured event object) or `discord` (colored embeds). |
-| `webhooks.outgoing.auth.type` | `none` | Auth scheme: `none`, `bearer`, `header`, `basic`, or `hmac-sha256`. |
-| `webhooks.outgoing.auth.token` | `""` | Token for `bearer` (`Authorization: Bearer <token>`) or `header` auth. |
+| `webhooks.outgoing.enabled` | `false` | Turns on outgoing event notifications. |
+| `webhooks.outgoing.url` | `""` | Target `https://` URL (or a Discord webhook URL when `format: discord`). |
+| `webhooks.outgoing.allow-insecure-http` | `false` | Allows plain `http://` URLs for local or private networks only. |
+| `webhooks.outgoing.format` | `json` | `json` (structured JSON object) or `discord` (ready-to-read Discord embed). |
+| `webhooks.outgoing.auth.type` | `none` | `none`, `bearer`, `header`, `basic`, or `hmac-sha256`. |
+| `webhooks.outgoing.auth.token` | `""` | Secret token for `bearer` or `header` auth. |
 | `webhooks.outgoing.auth.header-name` | `X-API-Key` | Custom header name when `auth.type: header`. |
-| `webhooks.outgoing.auth.username` | `""` | Username for `basic` auth. |
-| `webhooks.outgoing.auth.password` | `""` | Password for `basic` auth. |
-| `webhooks.outgoing.auth.secret` | `""` | Signing secret for `hmac-sha256` (sends `X-XaliRefer-Timestamp` and `X-XaliRefer-Signature: sha256=<hex>`). |
-| `webhooks.outgoing.events` | `[]` | Event filter (empty sends all): `referral_claimed`, `referral_switched`, `referral_completed`, `referral_removed`, `referral_restored`, `referral_reset`, `bonus_changed`, `raffle_drawn`. |
-| `webhooks.outgoing.timeout-seconds` | `10` | Per-request timeout in seconds (minimum `1`). |
-| `webhooks.outgoing.max-retries` | `3` | Retry count (`0..10`) with exponential backoff on 5xx/network failures and `Retry-After` handling on HTTP 429. |
+| `webhooks.outgoing.auth.username` / `password` | `""` | Credentials for `basic` auth. |
+| `webhooks.outgoing.auth.secret` | `""` | Shared secret for `hmac-sha256`. Sends `X-XaliRefer-Timestamp` (Unix time in milliseconds) and `X-XaliRefer-Signature: sha256=<hex>` (lowercase hexadecimal) signed over `<timestamp>.<body>`. |
+| `webhooks.outgoing.events` | `[]` | Events to send (empty sends all): `referral_claimed`, `referral_switched`, `referral_completed`, `referral_removed`, `referral_restored`, `referral_reset`, `bonus_changed`, `raffle_drawn`. |
+| `webhooks.outgoing.timeout-seconds` | `10` | Per-request timeout in seconds (`>= 1`). |
+| `webhooks.outgoing.max-retries` | `3` | Retry count (`0`–`10`) on server or network errors with increasing delays, plus `429 Retry-After` cooldown handling. |
 
-#### Incoming webhooks
+#### Incoming Webhooks
 
 | Key | Default | Behavior |
 |---|---|---|
 | `webhooks.incoming.enabled` | `false` | Starts the built-in authenticated HTTP API server. |
-| `webhooks.incoming.host` | `127.0.0.1` | Bind interface. Keep `127.0.0.1` unless behind a reverse proxy or firewall. |
-| `webhooks.incoming.port` | `8194` | Listening TCP port (`1..65535`). |
+| `webhooks.incoming.host` | `127.0.0.1` | Address to listen on. Keep `127.0.0.1` unless behind a reverse proxy or firewall. |
+| `webhooks.incoming.port` | `8194` | Network port the HTTP server listens on (`1`–`65535`). |
 | `webhooks.incoming.auth.type` | `bearer` | Required auth scheme: `bearer`, `header`, `basic`, or `hmac-sha256`. `none` or blank credentials are **refused** on startup. |
-| `webhooks.incoming.auth.*` | *(same fields as outgoing)* | Credentials for the chosen scheme. For `hmac-sha256`, sign `v1\n<METHOD>\n<raw-path-and-query>\n<body>`. |
-| `webhooks.incoming.max-timestamp-skew-seconds` | `300` | Maximum allowed skew for `X-XaliRefer-Timestamp` in `hmac-sha256` mode (minimum `1`). |
+| `webhooks.incoming.auth.*` | *(same fields as outgoing)* | Credentials for the chosen auth scheme. |
+| `webhooks.incoming.max-timestamp-skew-seconds` | `300` | Maximum clock difference allowed for `X-XaliRefer-Timestamp` in `hmac-sha256` mode (`>= 1`). |
 
 Incoming HTTP endpoints:
 
 | Endpoint | Method | Auth | Purpose |
 |---|---|---|---|
 | `/health` | `GET` | No | Health check (`{"ok":true,"status":"ok"}`). |
-| `/refer/profile?player=<name\|uuid>` | `GET` | Yes | Player standing, rank, address, pending count, and referral status. |
-| `/refer/online?all=true\|false` | `GET` | Yes | Online players currently associated with referrals. |
-| `/refer/leaderboard?period=all&limit=10` | `GET` | Yes | Top referrers for any period (`limit` `1..100`). |
-| `/refer/stats` | `GET` | Yes | Aggregate server referral statistics. |
-| `/refer/action` | `POST` | Yes | JSON actions: `give_bonus`, `take_bonus`, `set_bonus`, `redeem`, `set_referrer`, `remove`, `restore`, `reset`. |
+| `/refer/profile?player=<name\|uuid>` | `GET` | Yes | Player standing, rank, referral address, pending count, and referral status. |
+| `/refer/online?all=true\|false` | `GET` | Yes | Online referred players. `all=false` (default) returns open referrals only; `all=true` returns all referrals (open, completed, and removed). Includes vanished staff. |
+| `/refer/leaderboard?period=all&limit=10` | `GET` | Yes | Top referrers for any period (`limit` `1`–`100`). |
+| `/refer/stats` | `GET` | Yes | Overall server referral counts and online totals. Includes vanished staff in online counts. |
+| `/refer/action` | `POST` | Yes | Runs `give_bonus`, `take_bonus`, `set_bonus`, `redeem`, `set_referrer`, `remove`, `restore`, or `reset` using a JSON body (see fields below). |
 
----
+`POST /refer/action` JSON body fields:
 
-## Language file (`language/<language>.yml`)
+- `action` *(required)*: `"give_bonus"`, `"take_bonus"`, `"set_bonus"`, `"redeem"`, `"set_referrer"`, `"remove"`, `"restore"`, or `"reset"`.
+- `player` *(required)*: Target player's username or UUID.
+- `referrer` *(required for `set_referrer`)*: Referrer's username or UUID.
+- `amount` *(integer, default `1`)*: Used by `give_bonus` and `take_bonus` (must be `> 0`) and `set_bonus` (accepts `0` or negative values).
+- `by` *(optional, default `"webhook"`)*: Actor name recorded for `set_referrer`, `remove`, and `reset`.
 
-`plugins/XaliRefer/language/en-us.yml` defines all player-visible messages using MiniMessage, legacy `&` color codes, and `SafeFiller` placeholders.
+For `hmac-sha256` incoming requests, send `X-XaliRefer-Timestamp` (current Unix time in milliseconds, written as a plain non-negative whole number with no leading zeros) and `X-XaliRefer-Signature: sha256=<hex>` (lowercase hexadecimal letters and digits). Sign this exact UTF-8 string:
 
-- Set any line (including optional `footer` or `top.yours`) to `""` to omit it.
-- Every line in a section (`info`, `top`, `list`, `online`, `pending`, `stats`, `log`) receives that section's full placeholder set, including pagination placeholders (`{command}`, `{previous_page}`, `{next_page}`).
+```text
+<timestamp>.v1\n<METHOD>\n<TARGET>\n<BODY>
+```
+
+- `<timestamp>` is the exact millisecond timestamp sent in `X-XaliRefer-Timestamp`.
+- `<METHOD>` is uppercase (`GET` or `POST`).
+- `<TARGET>` is the raw path plus query string (for example, `/refer/action` or `/refer/online?all=true`).
+- `<BODY>` is the exact raw request body text (UTF-8 encoded; empty string for `GET`).
+- **Replay protection:** XaliRefer remembers every accepted `(timestamp, signature)` pair for `2 × max-timestamp-skew-seconds` (default `600` seconds, covering `±300s`), up to `4,096` entries (oldest removed first). Each signed request can only be used **once** — generate a fresh timestamp for every request.
+
+Example `POST /refer/action` request signed with HMAC-SHA256:
+
+```bash
+SECRET="your-shared-secret"
+TS=$(python3 -c 'import time; print(time.time_ns() // 1_000_000)') # Portable; on Linux you can also use GNU: $(date +%s%3N)
+METHOD="POST"
+TARGET="/refer/action"
+BODY='{"action":"give_bonus","player":"Steve","amount":2}'
+
+SIG=$(printf '%s.v1\n%s\n%s\n%s' "$TS" "$METHOD" "$TARGET" "$BODY" \
+  | openssl dgst -sha256 -hmac "$SECRET" -hex | awk '{print $NF}')
+
+curl -X POST "http://127.0.0.1:8194${TARGET}" \
+  -H "Content-Type: application/json" \
+  -H "X-XaliRefer-Timestamp: ${TS}" \
+  -H "X-XaliRefer-Signature: sha256=${SIG}" \
+  -d "$BODY"
+```
+
+Example JSON response:
+
+```json
+{"ok":true,"message":"Bonus updated to 2"}
+```
+
+## Language File
+
+`plugins/XaliRefer/language/<language>.yml` (`en-us.yml` by default) controls all player and staff messages using MiniMessage, legacy `&` color codes, and named placeholders.
+
+- Set any optional line (such as `footer` or `top.yours`) to `""` to hide it.
+- Every line in a paged section (`top`, `list`, `online`, `pending`, `log`) can use pagination placeholders like `{command}`, `{previous_page}`, and `{next_page}`.
 - `info.address` and `info.address-copy` support MiniMessage `<click:copy_to_clipboard:'{address}'>` and `<hover:show_text:...>` tags.
-- `periods.*` (`day`, `week`, `month`, `year`, `rolling-day`, `rolling-week`, `rolling-month`, `rolling-year`, `all`) defines the text inserted into `{period}` on leaderboards and raffles.
-- `words` (`TimeWords`) defines singular/plural duration words (`second`, `seconds`, `minute`, `minutes`, `hour`, `hours`, `day`, `days`, `separator`).
+- `periods.*` defines the friendly names inserted into `{period}` on leaderboards and raffles.
+- `words` defines singular and plural time words (`second`, `seconds`, `minute`, `minutes`, `hour`, `hours`, `day`, `days`, and `separator`).
 
-See [Placeholders](Placeholders#internal-message-placeholders) for all template placeholders.
+Example clickable pagination buttons for `/refer top`:
 
-## Velocity configuration
+**File:** `plugins/XaliRefer/language/en-us.yml` (excerpt)
+```yaml
+top:
+  header: "&dTop referrers, {period} &7({current_page}/{last_page})"
+  entry: "&d#{position} &f{player} &7- &a{count|number}"
+  yours: "&7Your rank: &d#{position} &7(&a{count|number} referrals&7)"
+  footer: "<click:run_command:'/{command} {previous_page}'>&e[Previous]</click> &7Page {current_page}/{last_page} <click:run_command:'/{command} {next_page}'>&e[Next]</click>"
+```
 
-`xali-refer-<version>-velocity.jar` has **no config file**. It reads Velocity's forwarding secret automatically from `VELOCITY_FORWARDING_SECRET` or `velocity.toml` (`forwarding-secret-file` / `forwarding.secret`) and relays join hostnames on `xalirefer:main`.
+See [Placeholders](Placeholders#internal-message-placeholders) for every available message placeholder.
+
+## Velocity Configuration
+
+`xali-refer-<version>-velocity.jar` has **no config file**. It reads Velocity's forwarding secret automatically from `VELOCITY_FORWARDING_SECRET` or `velocity.toml` and relays join addresses on `xalirefer:main`.

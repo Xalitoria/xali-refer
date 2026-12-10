@@ -1,67 +1,79 @@
-# XaliRefer Wiki
+# XaliRefer
 
-**XaliRefer** is a player referral plugin for **Paper** and **Folia 26.x**, with an optional **Velocity 4** relay plugin. Each player gets a personal join address formed from their username, such as `audizian.xalitoria.com`. When a new player joins through that address and plays actively for the configured time, the referral completes: the referrer earns a point, both players receive notifications, configured console commands run, and Bukkit events, XaliMenu activators, Redis broadcasts, and webhooks fire.
+**XaliRefer** gives every player on your **Paper** or **Folia** server their own personal join address, like `audizian.example.com`. When a friend joins with that address and plays actively for the required time, the referral finishes. The referrer earns a point, both players get notified, reward commands run, and leaderboards update automatically.
 
 > [!NOTE]
-> XaliRefer counts **active** playtime only. AFK time does not advance a referral. Active playtime is measured by [XaliPlaytime](https://wiki.xalitoria.com/xali-playtime/), which is a required dependency.
+> XaliRefer only counts **active** playtime — AFK time never counts. Active playtime comes from [XaliPlaytime](https://wiki.xalitoria.com/xali-playtime/), which must be installed alongside XaliRefer.
 
 ## Features
 
-- **Subdomain tracking**: Players share `<name>.<domain>` through a wildcard DNS record. Referrals register on join without manual codes.
-- **Active playtime requirement**: Reads active playtime directly from XaliPlaytime and shows live progress between database saves.
-- **IP logging for staff review**: Blocks self-referrals, enforces a configurable claim window and optional lock-in, and logs join IPs so staff can review suspected alts and remove or restore referrals instead of hard-blocking shared IPs.
-- **Rewards and integrations**: Runs console commands on completion, draws weighted raffles, integrates with **XaliMenu** and **ConditionalEvents** for milestones, and provides authenticated outgoing and incoming HTTP webhooks.
-- **Timestamped leaderboards**: Computes `day`, `week`, `month`, `year`, rolling (`rolling_day` to `rolling_year`), and `all` standings from completion timestamps. Counters are never reset.
-- **Multi-server support**: Uses a signed Velocity relay (`xalirefer:main`), shared MariaDB/MySQL storage with atomic single-completion guarantees, and optional Redis pub/sub for cross-server alerts and language sync.
+- **Personal join addresses** — Players share `<name>.<domain>` through a wildcard DNS record. New players never have to type referral codes.
+- **Active playtime verification** — Reads active playtime directly from XaliPlaytime and displays live progress between database saves.
+- **Fair alt review** — Blocks self-referrals and referral loops, enforces a claim window, and supports lock-in. It logs join IP addresses so staff can review suspected alts instead of blocking roommates or families.
+- **Flexible rewards and integrations** — Runs console commands on completion, draws weighted raffles, connects with [XaliMenu](https://wiki.xalitoria.com/xali-menu/) and ConditionalEvents for milestone tiers, and supports outgoing and incoming HTTP webhooks.
+- **No-reset leaderboards** — Tracks `day`, `week`, `month`, `year`, rolling windows (like the last 7 or 30 days), and `all`. It uses each referral's completion time, so counters never need to be wiped.
+- **Velocity network support** — An optional Velocity relay forwards each player's join address to backend servers sharing one MariaDB or MySQL database. Optional Redis sync adds instant alerts and cache clearing.
 
-## Dependencies
+## Requirements
 
-| Plugin | Required | Role |
+| Software | Required | Role |
 |---|---|---|
-| [XaliPlaytime](https://wiki.xalitoria.com/xali-playtime/) | **Yes** | Tracks active playtime and sends increments through `XaliPlaytimeApi`. XaliRefer disables itself if missing. |
-| `xali-refer-<version>-velocity.jar` | Behind [Velocity](https://papermc.io/downloads/velocity) | Relays the join hostname over a signed plugin channel (`xalirefer:main`). Not needed on standalone servers (`proxy.enabled: false`). |
-| [PlaceholderAPI](https://wiki.placeholderapi.com/) | No | Registers `%xrefer_...%` placeholders for scoreboards, TAB, holograms, chat, menus, and ConditionalEvents. |
-| [XaliMenu](https://wiki.xalitoria.com/xali-menu/) | No | Provides shipped menus (`xalirefer:refer`, `xalirefer:top`), catalogs, actions, conditions, period completer, and the `xalirefer:completed` activator. |
-| [PremiumVanish](https://www.spigotmc.org/resources/premiumvanish-stay-hidden-bungee-velocity-support.14404/) / [SuperVanish](https://www.spigotmc.org/resources/supervanish-be-invisible.1331/) | No | Hides vanished staff in `/refer admin online`, `/refer admin stats`, menus, `%xrefer_online_active%`, API queries, and tab completions. Generic `"vanished"` metadata is also respected without either plugin. |
-| [ConditionalEvents](https://ajneb97.gitbook.io/conditionalevents/) | No | Hooks into XaliRefer's async Bukkit events in `net.xalitoria.refer.event.*` for milestone rewards and custom claim rules. |
+| [Paper](https://papermc.io/downloads/paper) or [Folia](https://papermc.io/software/folia) 26.x (Java 25) | **Yes** | Runs `xali-refer-<version>-paper.jar` (Folia-safe). |
+| [XaliPlaytime](https://wiki.xalitoria.com/xali-playtime/) | **Yes** | Counts active playtime and tells XaliRefer as players earn time. |
+| `xali-refer-<version>-velocity.jar` | Behind [Velocity](https://papermc.io/downloads/velocity) 4 | Relays each player's join address over a signed channel. Not needed on standalone servers (`proxy.enabled: false`). |
+| [PlaceholderAPI](https://hangar.papermc.io/HelpChat/PlaceholderAPI) | Optional | Adds `%xrefer_...%` placeholders for scoreboards, TAB, holograms, chat, and menus. |
+| [XaliMenu](https://wiki.xalitoria.com/xali-menu/) | Optional | Adds ready-made GUI menus (`xalirefer:refer`, `xalirefer:top`), catalogs, actions, conditions, and activators. |
+| [PremiumVanish](https://www.spigotmc.org/resources/premiumvanish-stay-hidden-bungee-velocity-support.14404/) / [SuperVanish](https://www.spigotmc.org/resources/supervanish-be-invisible.1331/) | Optional | Hides vanished staff from admin lists, menus, `%xrefer_online_active%`, API results, and tab completion. |
+| [ConditionalEvents](https://www.spigotmc.org/resources/conditionalevents-custom-actions-for-specific-events.82271/) | Optional | Listens to XaliRefer's events for tiered milestone rewards or custom claim rules. |
 
-## Quick start
+## Quick Start
 
-1. Add a wildcard DNS record (`*.example.com`) pointing to the Velocity proxy or standalone Paper/Folia server.
-2. Install **XaliPlaytime** and `xali-refer-<version>-paper.jar` in each Paper/Folia `plugins/` directory.
-3. If using Velocity, install `xali-refer-<version>-velocity.jar` in Velocity's `plugins/` directory and confirm modern forwarding is enabled in `velocity.toml` and `config/paper-global.yml`. On a standalone server, set `proxy.enabled: false`.
-4. Start the server once, edit `plugins/XaliRefer/config.yml`, and run `/refer admin reload`:
+1. Add a wildcard DNS record (`*.example.com`) pointing to your Velocity proxy or standalone Paper/Folia server.
+2. Drop **XaliPlaytime** and `xali-refer-<version>-paper.jar` into each Paper/Folia server's `plugins/` folder.
+3. If you run Velocity, also drop `xali-refer-<version>-velocity.jar` into Velocity's `plugins/` folder and make sure modern forwarding is enabled. On a standalone server, set `proxy.enabled: false`.
+4. Start the server once, update `plugins/XaliRefer/config.yml`, and run `/refer admin reload`:
 
-**File:** `plugins/XaliRefer/config.yml`
-```yaml
-domain: "example.com"
+   **File:** `plugins/XaliRefer/config.yml`
+   ```yaml
+   domain: "example.com"          # Players share <name>.example.com
 
-proxy:
-  enabled: false # Keep true behind Velocity
+   proxy:
+     enabled: false               # Keep true behind Velocity
 
-playtime:
-  requirement: "2h"
+   playtime:
+     requirement: "2h"            # Active playtime needed to finish a referral
 
-completion:
-  commands:
-    - "eco give {referrer} 500"
-    - "eco give {player} 250"
-```
+   completion:
+     commands:                    # Console commands run when a referral completes
+       - "eco give {referrer} 500"
+       - "eco give {player} 250"
+   ```
 
-5. Connect with `<yourname>.<domain>` from another account and verify tracking with `/refer` and `/refer list`.
+5. Join from another account using `<yourname>.<domain>` and check your status with `/refer` and `/refer list`.
 
-## Pages
+   **What you see in-game:**
+
+   ```text
+   XALIREFER > Steve
+   Address: Steve.example.com
+   Referrals: 12 (10 from players, 2 bonus)
+   Position: #3
+   Still playing for it: 2
+   Your referral by Alice: 1 hour, 15 minutes/2 hours (62%)
+   ```
+
+## Documentation
 
 | Page | Contents |
 |---|---|
-| [Installation](Installation) | Requirements, Paper and Velocity setup, forwarding secret discovery, database setup, and building from source. |
-| [Configuration](Configuration) | Copy-paste configs, full `config.yml` and `language/<lang>.yml` reference, Redis, and webhooks. |
-| [Rewards and Leaderboards](Rewards-and-Leaderboards) | Referral lifecycle, reward commands, tiered milestones, bonuses, raffles, and leaderboard periods. |
-| [Network and Domains](Network-and-Domains) | Wildcard DNS, hostname parsing, creator join domains, Velocity relay, multi-server sync, and IP alt review. |
-| [Commands and Permissions](Commands-and-Permissions) | Command examples, all player and admin commands, permissions, and LuckPerms setup. |
-| [Placeholders](Placeholders) | `%xrefer_...%` PlaceholderAPI reference with scoreboard, hologram, and chat examples, plus internal message placeholders. |
-| [Public API](Public-API) | Gradle/Maven coordinates (`net.xalitoria.refer:api`), `XaliReferApi`, models, async Bukkit events, and ConditionalEvents examples. |
-| [Troubleshooting](Troubleshooting) | Problem/Fix entries for startup failures, ignored domains, forwarding secret mismatches, stuck referrals, and placeholders. |
+| [Installation](Installation) | Requirements, Paper and Velocity setup, database setup, and building from source. |
+| [Configuration](Configuration) | Starter configs, full `config.yml` and language file guide, Redis, and webhooks. |
+| [Rewards and Leaderboards](Rewards-and-Leaderboards) | How referrals work, completion rewards, milestone tiers, bonuses, raffles, and leaderboard periods. |
+| [Network and Domains](Network-and-Domains) | Wildcard DNS, creator join addresses, Velocity relay security, multi-server sync, and alt review. |
+| [Commands and Permissions](Commands-and-Permissions) | Common examples, all player and admin commands, permission nodes, and LuckPerms setup. |
+| [Placeholders](Placeholders) | Scoreboard, hologram, chat, and XaliMenu examples, plus every `%xrefer_...%` and message placeholder. |
+| [Public API](Public-API) | Gradle and Maven setup, `XaliReferApi`, models, async Bukkit events, and ConditionalEvents examples. |
+| [Troubleshooting](Troubleshooting) | Clear causes and fixes for startup errors, ignored domains, Velocity forwarding, stuck referrals, and webhooks. |
 
 ## External Resources
 

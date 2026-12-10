@@ -1,34 +1,34 @@
 # Placeholders
 
-XaliRefer exposes two placeholder systems:
-1. **PlaceholderAPI (`%xrefer_...%`)** for scoreboards, TAB, holograms, chat, XaliMenu, and ConditionalEvents.
-2. **Internal message placeholders (`{...}`)** via `SafeFiller` in `plugins/XaliRefer/language/<language>.yml`.
-
----
+XaliRefer offers placeholders in three places: **PlaceholderAPI** (`%xrefer_...%`), **XaliMenu catalogs and activators**, and **language files** (`plugins/XaliRefer/language/<language>.yml`).
 
 ## PlaceholderAPI (`%xrefer_...%`)
 
-When **PlaceholderAPI** is installed, XaliRefer registers the persistent expansion **`xrefer`** (`%xrefer_<key>%`).
+When **PlaceholderAPI** is installed, XaliRefer automatically registers the **`xrefer`** expansion (`%xrefer_<key>%`), which stays active across `/papi reload`.
 
 > [!NOTE]
-> All placeholders are served **from memory** and never block the server thread on database I/O. Per-player caches load on join, update immediately on local changes, and refresh asynchronously when accessed after 15 seconds. Leaderboard placeholders (`position*`, `top_*`) read from the current in-memory snapshot.
+> Every placeholder reads straight from memory and never freezes the server. A player's own referral record and standing load on join, while pending counts (`%xrefer_pending%`) and referrer lists (`xalirefer:referrals`) load on first request. Entries update right away on local changes and refresh in the background when requested after 15 seconds. Leaderboard placeholders (`position*`, `top_*`) read from the cached leaderboard.
 
-### Usage examples
+### Usage Examples
 
-#### Scoreboard / TAB sidebar
+#### Scoreboard / TAB Sidebar
 
-**File:** `plugins/TAB/config.yml` (scoreboard snippet)
+**File:** `plugins/TAB/config.yml` (excerpt)
 ```yaml
-lines:
-  - "&d&lREFERRALS"
-  - "&7Address: &f%xrefer_address%"
-  - "&7Total: &d%xrefer_count% &8(#%xrefer_position%)"
-  - "&7Pending: &e%xrefer_pending%"
-  - "&7Progress: &a%xrefer_progress%%"
-  - "&8(%xrefer_playtime_formatted% / %xrefer_required_formatted%)"
+scoreboards:
+  default:
+    title: "&d&lSERVER"
+    lines:
+      - "&d&lREFERRALS"
+      - "&7Address: &f%xrefer_address%"
+      - "&7Total: &d%xrefer_count% &8(#%xrefer_position%)"
+      - "&7Pending: &e%xrefer_pending%"
+      - "&7Progress: &a%xrefer_progress%%"
+      - "&8(%xrefer_playtime_formatted% / %xrefer_required_formatted%)"
 ```
 
-Sample output:
+**What you see in-game:**
+
 ```text
 REFERRALS
 Address: Steve.example.com
@@ -38,9 +38,9 @@ Progress: 62%
 (1 hour, 15 minutes / 2 hours)
 ```
 
-#### Monthly leaderboard hologram
+#### Monthly Leaderboard Hologram
 
-**File:** `plugins/DecentHolograms/holograms/refer-monthly.yml` (lines snippet)
+**File:** `plugins/DecentHolograms/holograms/refer-monthly.yml` (excerpt)
 ```yaml
 lines:
   - "&d&lTop Referrers (This Month)"
@@ -53,7 +53,8 @@ lines:
   - "&7Run &f/refer ip &7for your link"
 ```
 
-Sample output:
+**What you see in-game:**
+
 ```text
 Top Referrers (This Month)
 -------------------------
@@ -65,9 +66,9 @@ Top Referrers (This Month)
 Run /refer ip for your link
 ```
 
-#### Chat hover tooltip
+#### Chat Hover Tooltip
 
-Chat plugin format snippet:
+**File:** `plugins/XaliChat/config.yml` (excerpt)
 ```yaml
 hover:
   - "&d%player_name%"
@@ -75,44 +76,43 @@ hover:
   - "&7Referred by: &f%xrefer_referrer%"
 ```
 
-Sample output:
+**What you see in-game:**
+
 ```text
 Steve
 Referrals: 12 (#3)
 Referred by: Alice
 ```
 
----
-
-### Player and referral status
+### Player and Referral Status
 
 | Placeholder | Returns | Notes |
 |---|---|---|
-| `%xrefer_address%` | `<name>.<domain>` | Player's shareable referral address. Empty if player name is unavailable. |
-| `%xrefer_referrer%` | Referrer username | Name of the player's referrer; empty if none, removed, or loading offline. |
-| `%xrefer_referrer_address%` | `<referrer>.<domain>` | Referrer's referral address; empty if none. |
-| `%xrefer_referrer_ip%` | `<referrer>.<domain>` | Alias of `%xrefer_referrer_address%`. |
-| `%xrefer_status%` | `none`, `open`, `done`, or `removed` | State of the player's own referral (empty while loading an uncached offline player). |
-| `%xrefer_playtime%` | Whole seconds (integer) | Active seconds toward the player's referral (includes unsaved XaliPlaytime progress for online players), capped at `playtime.requirement`. `0` if none/removed; empty while loading offline. |
-| `%xrefer_playtime_formatted%` | Formatted duration | `%xrefer_playtime%` formatted using `words` from the active language file (e.g. `1 hour, 15 minutes`). |
-| `%xrefer_required%` | Whole seconds (integer) | Configured `playtime.requirement` in seconds (works with or without a player). |
-| `%xrefer_required_formatted%` | Formatted duration | Configured `playtime.requirement` formatted using `words` (works with or without a player). |
-| `%xrefer_progress%` | `0` to `100` | Percentage of `playtime.requirement` completed (`0` when not referred or removed, `100` when complete, empty while loading offline). |
+| `%xrefer_address%` | `<name>.<domain>` | Player's personal referral address. Blank if the player's name is unknown. |
+| `%xrefer_referrer%` | Referrer username | Name of the player's referrer; blank if none, removed, or still loading offline. |
+| `%xrefer_referrer_address%` | `<referrer>.<domain>` | Referrer's personal referral address; blank if none. |
+| `%xrefer_referrer_ip%` | `<referrer>.<domain>` | Alias for `%xrefer_referrer_address%`. |
+| `%xrefer_status%` | `none`, `open`, `done`, or `removed` | Current state of the player's own referral (blank while loading offline). |
+| `%xrefer_playtime%` | Whole seconds | Active seconds earned toward this referral (includes live unsaved XaliPlaytime progress), capped at `playtime.requirement`. `0` if none or removed; blank while loading offline. |
+| `%xrefer_playtime_formatted%` | Readable duration | `%xrefer_playtime%` written in words from your language file (like `1 hour, 15 minutes`). |
+| `%xrefer_required%` | Whole seconds | Configured `playtime.requirement` in seconds (works without a player). |
+| `%xrefer_required_formatted%` | Readable duration | Configured `playtime.requirement` written in words (works without a player). |
+| `%xrefer_progress%` | `0` to `100` | Percent of `playtime.requirement` completed (`0` if none or removed, `100` when done, blank while loading offline). |
 
-### Counts, standings, and server totals
+### Counts, Standings, and Server Totals
 
 | Placeholder | Returns | Notes |
 |---|---|---|
-| `%xrefer_count%` | Non-negative integer | All-time total (`referrals + bonus`, clamped to `>= 0`). |
-| `%xrefer_count_referrals%` | Non-negative integer | Completed player referrals (excluding admin bonus). |
-| `%xrefer_count_bonus%` | Signed integer | Admin bonus referrals (may be negative). |
-| `%xrefer_pending%` | Non-negative integer | Players referred by this player who have not yet completed. |
-| `%xrefer_online_active%` | Non-negative integer | Visible online players with an open referral. Vanish-aware for the requesting player (hides vanished players when requested with no player context). |
-| `%xrefer_position%` | 1-based rank | All-time leaderboard rank; empty if unranked (`total <= 0`). |
-| `%xrefer_position_<period>%` | 1-based rank | Rank in `<period>` (e.g. `%xrefer_position_week%`, `%xrefer_position_rolling_month%`); empty if unranked. |
-| `%xrefer_count_<period>%` | Non-negative integer | Referrals completed inside `<period>` (e.g. `%xrefer_count_month%`, `%xrefer_count_rolling_week%`). Returns `0` when none. Bonuses apply only to `all`. |
+| `%xrefer_count%` | Whole number (`>= 0`) | All-time total (`referrals + bonus`, never below `0`). |
+| `%xrefer_count_referrals%` | Whole number (`>= 0`) | Finished player referrals (excluding admin bonus). |
+| `%xrefer_count_bonus%` | Signed whole number | Admin bonus referrals (can be negative). |
+| `%xrefer_pending%` | Whole number (`>= 0`) | Players referred by this player who have not finished yet. |
+| `%xrefer_online_active%` | Whole number (`>= 0`) | Visible online players working on an open referral (respects staff vanish). |
+| `%xrefer_position%` | 1-based rank | All-time leaderboard rank; blank if unranked (`total <= 0`). |
+| `%xrefer_position_<period>%` | 1-based rank | Rank in `<period>` (like `%xrefer_position_week%` or `%xrefer_position_rolling_month%`); blank if unranked. |
+| `%xrefer_count_<period>%` | Whole number (`>= 0`) | Referrals completed during `<period>` (like `%xrefer_count_month%`). Returns `0` when none. Bonuses count only in `all`. |
 
-### Leaderboard slots
+### Leaderboard Slots
 
 | Placeholder | Returns | Examples |
 |---|---|---|
@@ -123,64 +123,102 @@ Referred by: Alice
 | `%xrefer_top_<period>_<n>_count%` | Count at slot `n` for `<period>` | `%xrefer_top_rolling_month_3_count%` |
 | `%xrefer_top_<period>_<n>_position%` | Tie-aware rank at slot `n` for `<period>` | `%xrefer_top_day_2_position%` |
 
-`top_*` placeholders return an empty string when fewer than `n` players are ranked in that period.
+`top_*` placeholders return `""` when fewer than `n` players are ranked in that period.
 
-### Valid `<period>` values
+### Valid `<period>` Values
 
-| Calendar | Rolling | All-time |
+| Calendar | Rolling | All-Time |
 |---|---|---|
 | `day`, `week`, `month`, `year` | `rolling_day`, `rolling_week`, `rolling_month`, `rolling_year` | `all` |
 
----
+## Internal Message Placeholders
 
-## Internal message placeholders
+Templates in `plugins/XaliRefer/language/<language>.yml` use named placeholders. Player usernames and untrusted text are escaped automatically so nobody can inject colors or fake click actions.
 
-Templates in `plugins/XaliRefer/language/<language>.yml` use `SafeFiller` (`com.xalitoria.util.message`). Player-supplied values are passed through `verbatim()` so usernames cannot inject MiniMessage tags or legacy color codes.
-
-### Format modifiers
+### Format Modifiers
 
 | Syntax | Meaning | Example |
 |---|---|---|
 | `{name}` | Plain value | `{player}` → `Steve` |
-| `{name\|number}` | Locale-formatted number | `{total\|number}` → `1,234` |
-| `{name\|plural:one,other}` | Singular/plural word selection | `{amount\|plural:referral,referrals}` |
+| `{name\|number}` | Formatted number | `{total\|number}` → `1,234` |
+| `{name\|plural:one,other}` | Singular or plural word | `{amount\|plural:referral,referrals}` |
 
-### Pagination placeholders
+### Pagination Placeholders
 
-Paginated views (`top`, `list`, `online`, `pending`, `log`) pass these placeholders to `header`, entries, `empty`, and `footer`:
+Paged views (`top`, `list`, `online`, `pending`, `log`) supply these placeholders to `header`, entries, `empty`, and `footer`:
 
 | Placeholder | Value |
 |---|---|
-| `{previous_page}`, `{current_page}`, `{next_page}`, `{last_page}` | Clamped page numbers. |
-| `{per_page}`, `{elements}` | Page size and total matching entries. |
+| `{previous_page}`, `{current_page}`, `{next_page}`, `{last_page}` | Page numbers (clamped at the first and last page). |
+| `{per_page}`, `{elements}` | Rows per page and total matching rows. |
 | `{label}` | Root command label (`xalirefer`). |
-| `{command}` | Command without trailing page number, e.g. `<click:run_command:'/{command} {next_page}'>&a>></click>`. |
+| `{command}` | Command without the page number, for clickable buttons like `<click:run_command:'/{command} {next_page}'>&a>></click>`. |
 
-### Section placeholders
+### Section Placeholders
 
-| Section in `language/<lang>.yml` | Placeholders |
+| Section | Keys | Placeholders |
+|---|---|---|
+| `commands` | `player-not-found` / `unknown-period` / `reload-failed` | `{player}` / `{period}` / `{reason}` |
+| `help` | `header`, `lines`, `admin-lines`, `footer` | `{label}` |
+| `referral` | `joined`, `joined-locked`, `switched` | `{referrer}`, `{requirement}` |
+| `referral` | `unknown-referrer`, `locked`, `completed` | `{referrer}` |
+| `referral` | `too-late` | `{window}` |
+| `referral` | `completed-referrer` | `{player}`, `{total}` |
+| `referral` | `completed-while-away` | `{count}`, `{players}` |
+| `info` | `header`, `address`, `count`, `position`, `pending-count`, `progress`, `referral-done`, `referral-removed`, `no-referral`, `footer` | `{player}`, `{address}`, `{total}`, `{referrals}`, `{bonus}`, `{position}`, `{pending}`, `{count}` *(alias for `{pending}`)*, `{referrer}`, `{done}`, `{required}`, `{percent}`, `{label}`, `{command}` |
+| `info` | `address-copy` | `{address}`, `{player}`, `{label}`, `{command}` |
+| `top` | `header`, `empty`, `footer` | Pagination placeholders, `{period}`, `{period_key}`, `{label}` |
+| `top` | `entry`, `yours` | All `top` placeholders plus `{position}`, `{player}`, `{count}`, `{referrals}`, `{bonus}` |
+| `list` | `header`, `empty`, `footer` | Pagination placeholders, `{player}`, `{referrer}`, `{label}` |
+| `list` | `entry` / `progress` | `entry` adds `{status}`; `progress` receives `{done}`, `{required}`, `{percent}` |
+| `online` | `header`, `empty`, `footer` | Pagination placeholders, `{referrer}`, `{label}` |
+| `online` | `entry-open` | Adds `{player}`, `{referrer}`, `{done}`, `{required}`, `{percent}` |
+| `online` | `entry-done`, `entry-removed` | Adds `{player}`, `{referrer}` |
+| `pending` | `header`, `entry`, `empty`, `footer` | Pagination placeholders, `{label}`; `entry` adds `{player}`, `{referrer}`, `{done}`, `{required}`, `{percent}` |
+| `stats` | `header`, `players`, `referrals`, `online`, `bonus`, `footer` | `{players}`, `{total}`, `{referrals_total}`, `{completed}`, `{pending}`, `{removed}`, `{active}`, `{online_total}`, `{bonus}`, `{label}`, `{command}` *(on `online`, `{total}` maps to `online_total`; use `{referrals_total}` for all referrals)* |
+| `admin` | `given`, `taken` | `{player}`, `{amount}`, `{bonus}`, `{total}` |
+| `admin` | `bonus-set` | `{player}`, `{bonus}`, `{total}` *(no `{amount}`)* |
+| `admin` | `set-created`, `set-switched`, `set-same` | `{player}`, `{referrer}` |
+| `admin` | `redeemed`, `not-referred`, `already-redeemed`, `referral-removed`, `raffle`, `reset-done`, `reset-none` | `{player}` |
+| `admin` | `raffle-period` | `{period}`, `{player}` |
+| `admin` | `menus-reset` / `menus-unknown` | `{menus}` / `{menu}`, `{available}` |
+| `log` | Shared paged lines | Pagination placeholders, `{player}`, `{address}`, `{label}` |
+| `log` | `player-entry` | Adds `{address}`, `{first}`, `{last}` |
+| `log` | `account-entry` / `alt-entry` | Adds `{player}`, `{last}`, `{status}` (`alt-entry` also adds `{addresses}`) |
+| `log` | `referral`, `status-open`, `status-done`, `status-removed` | `referral`: `{status}`; `status-open`: `{done}`, `{required}`; `status-done`: `{time}`, `{played}`; `status-removed`: `{by}`, `{time}` |
+| `log` | `removed`, `restored`, `already-removed`, `not-removed` / `bad-address` | `{player}` / `{address}` |
+
+## XaliMenu Catalog and Activator Placeholders
+
+When [XaliMenu](https://wiki.xalitoria.com/xali-menu/) is installed, XaliRefer provides these fast, non-blocking catalogs and activators (color codes inside catalog values are stripped for safety, so put colors in the menu item template instead):
+
+| XaliMenu Extension | Values |
 |---|---|
-| `commands` | `{player}` (`player-not-found`), `{period}` (`unknown-period`), `{reason}` (`reload-failed`). |
-| `help` | `{label}` across `header`, `lines`, `admin-lines`, and `footer`. |
-| `referral` | `{referrer}`, `{requirement}` (`joined`, `joined-locked`, `switched`); `{referrer}` (`unknown-referrer`, `locked`, `completed`); `{window}` (`too-late`); `{player}`, `{total}` (`completed-referrer`); `{count}`, `{players}` (`completed-while-away`). |
-| `info` | All lines (`header`, `address`, `count`, `position`, `pending-count`, `progress`, `referral-done`, `referral-removed`, `no-referral`, `footer`) receive `{player}`, `{address}`, `{total}`, `{referrals}`, `{bonus}`, `{position}`, `{pending}`, `{count}` (alias for `{pending}`), `{referrer}`, `{done}`, `{required}`, `{percent}`, `{label}`, `{command}`. `address-copy` receives `{address}`, `{player}`, `{label}`, `{command}`. |
-| `top` | Pagination placeholders plus `{period}`, `{period_key}`, `{label}`; `entry` and `yours` add `{position}`, `{player}`, `{count}`, `{referrals}`, `{bonus}`. |
-| `list` | Pagination placeholders plus `{player}`, `{referrer}`, `{label}`; `entry` adds `{status}`; `progress` receives `{done}`, `{required}`, `{percent}`. |
-| `online` | Pagination placeholders plus `{referrer}`, `{label}`; `entry-open` adds `{player}`, `{referrer}`, `{done}`, `{required}`, `{percent}`; `entry-done` and `entry-removed` add `{player}`, `{referrer}`. |
-| `pending` | Pagination placeholders plus `{label}`; `entry` adds `{player}`, `{referrer}`, `{done}`, `{required}`, `{percent}`. |
-| `stats` | All lines (`header`, `players`, `referrals`, `online`, `bonus`, `footer`) receive `{players}`, `{total}`, `{referrals_total}`, `{completed}`, `{pending}`, `{removed}`, `{active}`, `{online_total}`, `{bonus}`, `{label}`, `{command}` (on `online`, `{total}` maps to `online_total`; use `{referrals_total}` for all referrals). |
-| `admin` | `{player}`, `{amount}`, `{bonus}`, `{total}` (`given`, `taken`, `bonus-set`); `{player}`, `{referrer}` (`set-created`, `set-switched`, `set-same`); `{player}` (`redeemed`, `not-referred`, `already-redeemed`, `referral-removed`, `raffle`, `reset-done`, `reset-none`); `{period}`, `{player}` (`raffle-period`); `{menus}` (`menus-reset`); `{menu}`, `{available}` (`menus-unknown`). |
-| `log` | Pagination placeholders plus `{player}`, `{address}`, `{label}`; `player-entry` adds `{address}`, `{first}`, `{last}`; `account-entry` adds `{player}`, `{last}`, `{status}`; `alt-entry` adds `{player}`, `{last}`, `{status}`, `{addresses}`; `status-open` uses `{done}`, `{required}`; `status-done` uses `{time}`, `{played}`; `status-removed` uses `{by}`, `{time}`. |
-
----
-
-## XaliMenu catalog and activator placeholders
-
-When **XaliMenu** is installed, XaliRefer registers these non-blocking catalogs and activator values (XaliMenu passes catalog values through `verbatim()`, stripping raw color codes):
-
-| XaliMenu extension | Values |
-|---|---|
-| Catalog `xalirefer:referrals` | `{name}`, `{uuid}`, `{status}`, `{progress}`, `{playtime}`, `{required}`, `{state}` (`open`/`done`/`removed`), `{online}` (`yes`/`no`, vanish-aware). |
+| Catalog `xalirefer:referrals` *(up to 100 rows)* | `{name}`, `{uuid}`, `{status}`, `{progress}`, `{playtime}`, `{required}`, `{state}` (`open`/`done`/`removed`), `{online}` (`yes`/`no`, vanish-aware). |
 | Catalog `xalirefer:top` (setting `period`, default `all`) | `{position}`, `{name}`, `{uuid}`, `{count}`, `{referrals}`, `{bonus}`. |
 | Catalog `xalirefer:online` (setting `include-all`, default `false`) | `{name}`, `{uuid}`, `{referrer}`, `{status}`, `{progress}`, `{playtime}`, `{required}`, `{state}` (vanish-aware). |
 | Activator `xalirefer:completed` (setting `role = "referrer"\|"referred"\|"any"`) | `role`, `player`, `player_uuid`, `referrer`, `referrer_uuid`, `total`. |
+
+Example XaliMenu leaderboard section showing this month's top referrers:
+
+**File:** `plugins/XaliRefer/menus/top.conf` (excerpt)
+```hocon
+title = "&8Monthly Top Referrers &7({page}/{pages})"
+size = 54
+refresh = 30s
+pages {
+  catalog { type = "xalirefer:top", period = "month" }
+  # `x` marks the slots where catalog items appear (pair with a matching `matrix` block in the full menu)
+  layout = ["#########", "#xxxxxxx#", "#xxxxxxx#", "#xxxxxxx#", "#xxxxxxx#", "####p####"]
+  cell = "x"
+  item {
+    material = "head:{name}"
+    name = "&e#{position} &f{name}"
+    lore = [
+      "&7Total: &f{count}",
+      "&7Completed: &a{referrals} &7| Bonus: &b{bonus}"
+    ]
+    update = true
+  }
+}
+```

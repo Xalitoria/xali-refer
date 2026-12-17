@@ -1,6 +1,6 @@
 # Installation
 
-XaliRefer runs on standalone Paper/Folia servers and multi-server Velocity networks.
+Install XaliRefer alongside XaliPlaytime on every Paper or Folia server. If you run a Velocity proxy network, also install the small Velocity relay jar so Paper can see the address each player typed.
 
 ## Requirements
 
@@ -17,8 +17,8 @@ XaliRefer runs on standalone Paper/Folia servers and multi-server Velocity netwo
 
 ## Paper or Folia Setup
 
-1. Download `xali-refer-<version>-paper.jar` (current release: `0.7.4`) and **XaliPlaytime**, and drop both into `plugins/`.
-2. Start your server once to generate files in `plugins/XaliRefer/`:
+1. Download `xali-refer-<version>-paper.jar` and **XaliPlaytime**, and drop both into `plugins/`.
+2. Start your server once to create files in `plugins/XaliRefer/`:
    - `config.yml` — Main settings
    - `language/en-us.yml` — Chat messages and time words
    - `menus/refer.conf` and `menus/top.conf` — Default XaliMenu GUIs (created when XaliMenu is present and `menu.write-menus: true`)
@@ -30,14 +30,14 @@ XaliRefer runs on standalone Paper/Folia servers and multi-server Velocity netwo
    domain: "example.com"          # Base domain for <player>.example.com
 
    proxy:
-     enabled: false               # Standalone server (no Velocity)
+     enabled: false               # Single server; set to true behind Velocity
    ```
 
 4. Run `/refer admin reload`. Do a full server restart after changing `database` or `proxy.enabled`.
 
 ## Velocity Setup
 
-Behind Velocity, Paper servers only see the proxy connection instead of the address the player typed. The Velocity relay reads the address on first connect and sends it over a signed channel (`xalirefer:main`).
+Behind Velocity, Paper servers only see the proxy connection instead of the address the player typed. The Velocity relay reads that address on first connect and sends it over a signed channel (`xalirefer:main`) so nobody can fake it.
 
 1. Copy `xali-refer-<version>-velocity.jar` into Velocity's `plugins/` folder.
 2. Turn on modern forwarding in Velocity:
@@ -72,7 +72,7 @@ XaliRefer reads your existing Velocity and Paper forwarding secret automatically
 - **Paper / Folia:** Reads `proxies.velocity.secret` from `config/paper-global.yml` when `proxies.velocity.enabled` is `true`.
 
 > [!WARNING]
-> Signed relay messages expire after **60 seconds**. Keep system clocks synced with NTP (automatic network time sync) across Velocity and all backend servers (check with `timedatectl status`).
+> Signed relay messages expire after **60 seconds**. Keep server clocks synced with NTP (automatic network time sync) across Velocity and all backend servers (check with `timedatectl status`).
 
 ## Database Setup
 
@@ -124,7 +124,7 @@ database:
 
 ## Optional Redis Sync
 
-On multi-server networks, enabling `redis` adds instant cache clearing, leaderboard refreshes (for completions, bonus edits, removals, restores, and resets), cross-server completion notices, and shared language files. See [Configuration](Configuration#redis) and [Network and Domains](Network-and-Domains#cross-server-sync-with-redis).
+**Redis** is an optional fast shared memory server that lets your Minecraft servers pass instant updates to each other. Turning on `redis` adds instant cache clearing, instant leaderboard updates, cross-server completion alerts, and shared language files. See [Configuration](Configuration#redis) and [Network and Domains](Network-and-Domains#cross-server-sync-with-redis).
 
 ## Building from Source
 
@@ -149,7 +149,7 @@ Run unit tests without a live server:
 
 ## Uninstalling
 
-Delete the Paper and Velocity jars from `plugins/`. Your `plugins/XaliRefer/` folder and database tables stay untouched in case you reinstall later.
+Delete the Paper and Velocity jars from `plugins/`. Your `plugins/XaliRefer/` folder and database tables stay safe in case you reinstall later.
 
 > [!WARNING]
 > The `<prefix>ip` table stores player IP addresses (personal data). Drop that table from your database if you permanently uninstall XaliRefer.

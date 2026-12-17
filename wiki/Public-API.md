@@ -1,10 +1,13 @@
 # Public API
 
-`net.xalitoria.refer:api` provides a clean Java/Bukkit API and async Bukkit events for Paper and Folia plugins. Every interface and event uses standard **Java, Bukkit, and `net.xalitoria.refer` types only**, so it works smoothly with both Java plugins and Kotlin plugins.
+Plugin developers can use `net.xalitoria.refer:api` to read referral standings, edit bonuses, and react to referral events on Paper and Folia. Every interface and event uses standard **Java, Bukkit, and `net.xalitoria.refer` types only**, so it works smoothly in both Java and Kotlin plugins.
 
 ## Adding the API Dependency
 
 Add `net.xalitoria.refer:api` as `compileOnly` (Gradle) or `provided` (Maven) from `https://maven.xali.host/releases`, and list `XaliRefer` in `paper-plugin.yml` or `plugin.yml`.
+
+> [!NOTE]
+> The public API (`net.xalitoria.refer:api`) is licensed under **MPL-2.0**, while the XaliRefer plugin itself is licensed under **GPL-3.0-or-later**.
 
 ### Gradle (Kotlin DSL)
 
@@ -71,16 +74,19 @@ XaliReferApi api = XaliReferApi.get();
 | Method | Return Type | Threading and Behavior |
 |---|---|---|
 | `getStandingCached(UUID player)` | `ReferralStanding` | Instant and safe on any thread. Falls back to the leaderboard or zeros (with blank `playerName`) while loading in the background. |
-| `getStanding(UUID player)` | `CompletableFuture<ReferralStanding>` | Loads standing from the database asynchronously and updates the cache. |
-| `getReferralCached(UUID player)` | `ReferralRecord?` | Instant and safe on any thread. Returns the cached referral record, or `null` if uncached or not referred. `referredName` is `""` when the player is offline. |
-| `getReferral(UUID player)` | `CompletableFuture<ReferralRecord?>` | Loads the player's referral record asynchronously (`null` if none). |
-| `getPosition(UUID player)` | `Int` | Instant; 1-based all-time rank, or `0` if unranked. |
-| `getPosition(UUID player, String period)` | `Int` | Instant; 1-based rank in `period` (`day`, `week`, `month`, `year`, `rolling_*`, `all`; unknown keys default to `all`), or `0` if unranked. |
+| `getStanding(UUID player)` | `CompletableFuture<ReferralStanding>` | Loads standing from the database in the background and updates the cache. |
+| `getReferralCached(UUID player)` | `@Nullable ReferralRecord` | Instant and safe on any thread. Returns the cached referral record, or `null` if uncached or not referred. `referredName` is `""` when offline. |
+| `getReferral(UUID player)` | `CompletableFuture<@Nullable ReferralRecord>` | Loads the player's referral record in the background (completes with `null` if none). |
+| `getPosition(UUID player)` | `int` | Instant; 1-based all-time rank, or `0` if unranked. |
+| `getPosition(UUID player, String period)` | `int` | Instant; 1-based rank in `period` (`day`, `week`, `month`, `year`, `rolling_*`, `all`; unknown keys default to `all`), or `0` if unranked. |
 | `getLeaderboard(String period)` | `List<ReferralStanding>` | Instant; current ranked list for `period` (`all` if unknown). |
-| `getOnlineReferrals(Player? viewer, Boolean includeAll)` | `List<OnlineReferral>` | Instant; online referred players visible to `viewer` (pass `null` to hide vanished staff). `includeAll = false` returns open referrals only. |
+| `getOnlineReferrals(@Nullable Player viewer, boolean includeAll)` | `List<OnlineReferral>` | Instant; online referred players visible to `viewer` (pass `null` to hide vanished staff). `includeAll = false` returns open referrals only. |
 | `getReferralAddress(String playerName)` | `String` | Returns `<playerName>.<domain>` using the active `domain` setting. |
-| `completeReferral(UUID referred)` | `CompletableFuture<Boolean>` | Completes `referred`'s open referral asynchronously (`source = "api"`). Returns `true` if this call completed it. |
-| `addBonus(UUID player, String playerName, Int amount)` | `CompletableFuture<Int>` | Changes `player`'s bonus by `amount` (negative subtracts; `source = "api"`). Returns the updated bonus, or the **cached** bonus if canceled (`0` if uncached and unranked — not necessarily the live database value). Passing a blank `playerName` preserves an existing stored name, but always pass a real username when known (new rows store it, and `completion.commands` uses the stored name and skips blank names). |
+| `completeReferral(UUID referred)` | `CompletableFuture<Boolean>` | Completes `referred`'s open referral in the background (`source = "api"`). Returns `true` if this call completed it. |
+| `addBonus(UUID player, String playerName, int amount)` | `CompletableFuture<Integer>` | Changes `player`'s bonus by `amount` (negative subtracts; `source = "api"`). Returns the updated bonus, or the cached bonus if canceled. |
+
+> [!NOTE]
+> **Using `addBonus` safely:** Always pass a real non-blank username (like `player.getName()`) instead of `getStandingCached(uuid).getPlayerName()`, which can be `""` when uncached and unranked. For an offline `UUID`, resolve the player first with `getStanding(uuid)`. Blank names preserve an existing database row, while `completion.commands` skips blank names. If another plugin cancels the bonus change, `addBonus` returns the **cached** bonus (`0` if uncached and unranked — not always the live database value).
 
 ## Data Models (`net.xalitoria.refer`)
 
@@ -90,26 +96,26 @@ XaliReferApi api = XaliReferApi.get();
 |---|---|---|
 | `playerUuid` / `getPlayerUuid()` | `UUID` | Player UUID. |
 | `playerName` / `getPlayerName()` | `String` | Latest known username. |
-| `referrals` / `getReferrals()` | `Int` | Completed referrals from players. |
-| `bonus` / `getBonus()` | `Int` | Signed admin bonus adjustment. |
-| `total` / `getTotal()` | `Int` | Ranked total (`referrals + bonus`, never below `0`). |
+| `referrals` / `getReferrals()` | `int` | Completed referrals from players. |
+| `bonus` / `getBonus()` | `int` | Admin bonus adjustment (can be negative). |
+| `total` / `getTotal()` | `int` | Ranked total (`referrals + bonus`, never below `0`). |
 
 ### `ReferralRecord`
 
 | Property / Getter | Type | Meaning |
 |---|---|---|
 | `referredUuid` / `getReferredUuid()` | `UUID` | Referred player's UUID. |
-| `referredName` / `getReferredName()` | `String` | Referred player's name (`""` from `getReferralCached` when the player is offline). |
+| `referredName` / `getReferredName()` | `String` | Referred player's name (`""` from `getReferralCached` when offline). |
 | `referrerUuid` / `getReferrerUuid()` | `UUID` | Referrer's UUID. |
 | `referrerName` / `getReferrerName()` | `String` | Referrer's name. |
 | `createdAt` / `getCreatedAt()` | `Instant` | When the referral was claimed. |
-| `playtimeMillis` / `getPlaytimeMillis()` | `Long` | Saved active playtime in milliseconds. |
-| `redeemedAt` / `getRedeemedAt()` | `Instant?` | When it completed (`null` while open). |
-| `removedAt` / `getRemovedAt()` | `Instant?` | When staff removed it (`null` if not removed). |
-| `removedBy` / `getRemovedBy()` | `String?` | Staff name or console that removed it. |
-| `isRedeemed` / `isRedeemed()` | `Boolean` | `redeemedAt != null`. |
-| `isRemoved` / `isRemoved()` | `Boolean` | `removedAt != null`. |
-| `isOpen` / `isOpen()` | `Boolean` | `!isRedeemed && !isRemoved && referredUuid != referrerUuid`. |
+| `playtimeMillis` / `getPlaytimeMillis()` | `long` | Saved active playtime in milliseconds. |
+| `redeemedAt` / `getRedeemedAt()` | `@Nullable Instant` | When it completed (`null` while open). |
+| `removedAt` / `getRemovedAt()` | `@Nullable Instant` | When staff removed it (`null` if not removed). |
+| `removedBy` / `getRemovedBy()` | `@Nullable String` | Staff name or console that removed it. |
+| `isRedeemed` / `isRedeemed()` | `boolean` | `redeemedAt != null`. |
+| `isRemoved` / `isRemoved()` | `boolean` | `removedAt != null`. |
+| `isOpen` / `isOpen()` | `boolean` | `!isRedeemed && !isRemoved && referredUuid != referrerUuid`. |
 
 ### `OnlineReferral`
 
@@ -119,19 +125,19 @@ XaliReferApi api = XaliReferApi.get();
 | `playerName` / `getPlayerName()` | `String` | Online referred player's name. |
 | `referrerUuid` / `getReferrerUuid()` | `UUID` | Referrer's UUID. |
 | `referrerName` / `getReferrerName()` | `String` | Referrer's name. |
-| `playtimeMillis` / `getPlaytimeMillis()` | `Long` | Live active playtime (saved + pending unsaved XaliPlaytime). |
-| `requiredMillis` / `getRequiredMillis()` | `Long` | Required active playtime in milliseconds. |
-| `progressPercent` / `getProgressPercent()` | `Int` | Completion percentage (`0`–`100`). |
-| `isRedeemed` / `isRedeemed()` | `Boolean` | Whether completed. |
-| `isRemoved` / `isRemoved()` | `Boolean` | Whether removed by staff. |
-| `isOpen` / `isOpen()` | `Boolean` | `!isRedeemed && !isRemoved`. |
+| `playtimeMillis` / `getPlaytimeMillis()` | `long` | Live active playtime (saved + pending unsaved XaliPlaytime). |
+| `requiredMillis` / `getRequiredMillis()` | `long` | Required active playtime in milliseconds. |
+| `progressPercent` / `getProgressPercent()` | `int` | Completion percentage (`0`–`100`). |
+| `isRedeemed` / `isRedeemed()` | `boolean` | Whether completed. |
+| `isRemoved` / `isRemoved()` | `boolean` | Whether removed by staff. |
+| `isOpen` / `isOpen()` | `boolean` | `!isRedeemed && !isRemoved`. |
 
 ## Async Bukkit Events (`net.xalitoria.refer.event`)
 
 > [!IMPORTANT]
-> **All XaliRefer events fire asynchronously (`Event(true)`)** on background threads. Never modify blocks, entities, or inventories directly inside an event listener — hop to the player's scheduler (`player.scheduler.run(...)`) or Folia's global region scheduler first.
+> **All XaliRefer events fire on background threads (`Event(true)`).** Never modify blocks, entities, or inventories directly inside an event listener. Switch to the player's scheduler (`player.scheduler.run(...)`) or Folia's global region scheduler first.
 
-All 7 events extend `ReferEvent` (`getPlayer()`, `getPlayerUuid()`, `getPlayerName()`) and expose static `getHandlerList()`. Cancelable events extend `CancellableReferEvent` (`getCancelReason()`, `setCancelReason(String?)`; setting an empty reason hides the default cancel message).
+All 7 events extend `ReferEvent` (`getPlayer()`, `getPlayerUuid()`, `getPlayerName()`) and expose static `getHandlerList()`. Cancelable events extend `CancellableReferEvent` (`getCancelReason()`, `setCancelReason(@Nullable String)`; setting an empty reason hides the default cancel message).
 
 | Event | Can Cancel? | When Fired | Extra Getters |
 |---|---|---|---|
@@ -148,10 +154,7 @@ All 7 events extend `ReferEvent` (`getPlayer()`, `getPlayerUuid()`, `getPlayerNa
 
 ## Code Examples
 
-Both examples below show the same Folia-safe workflow: reading cached standing and monthly rank, adding a bonus point asynchronously, canceling blocked claims, and rewarding the referrer at 5 referrals.
-
-> [!NOTE]
-> Always pass a real non-blank username to `addBonus` (for example `player.name`) instead of `getStandingCached(uuid).playerName`, which can be `""` when uncached and unranked. If you only have an offline `UUID`, resolve the player first with `api.getStanding(uuid)` and guard against blank names — `completion.commands`, events, and webhooks rely on the passed/stored name (blank names preserve an existing database row, while `completion.commands` skips blank names).
+Both examples below show the same Folia-safe workflow: reading cached standing and monthly rank, adding a bonus point in the background, canceling blocked claims, and rewarding the referrer at 5 referrals.
 
 ### Kotlin
 
@@ -307,4 +310,4 @@ Events:
 ```
 
 > [!NOTE]
-> `getReferrerPlayer()` returns `null` whenever the referrer is offline (or on another server) at the moment the referral completes. Offline completions will not supply a target player, so prefer captured variables like `%referrer%` with `console_command` (or check how ConditionalEvents handles `null` players for your event).
+> `getReferrerPlayer()` returns `null` whenever the referrer is offline (or on another server) when the referral finishes. Use captured variables like `%referrer%` with `console_command` so offline referrers still receive milestone rewards.

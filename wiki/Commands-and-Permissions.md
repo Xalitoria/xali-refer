@@ -1,6 +1,6 @@
 # Commands and Permissions
 
-All XaliRefer commands run database lookups in the background so they never freeze Paper or Folia.
+Players use `/refer` to get their invite link, track friends' progress, and browse leaderboards. Staff use `/refer admin` to check stats, review suspected alts, award bonuses, and draw raffles. All commands run database lookups in the background so they never freeze Paper or Folia.
 
 ## Root Command and Aliases
 
@@ -14,13 +14,11 @@ Examples below use `/refer`.
 
 ### Player Tasks
 
-```text
-/refer ip                      # Get your click-to-copy referral address (<name>.<domain>)
-/refer                         # View your totals, rank, pending count, and active progress
-/refer list                    # List players you referred and their completion status
-/refer top month               # View this month's top referrers
-/refer menu                    # Open the XaliMenu referral GUI (requires XaliMenu)
-```
+- Get your click-to-copy referral address (`<name>.<domain>`): `/refer ip`
+- Check your totals, rank, pending count, and active progress: `/refer`
+- List players you invited and their progress: `/refer list`
+- View this month's top referrers: `/refer top month`
+- Open the XaliMenu referral GUI (requires XaliMenu): `/refer menu`
 
 **What you see in-game for `/refer list`:**
 
@@ -33,16 +31,15 @@ XALIREFER > Steve's referrals (1/1)
 
 ### Staff Tasks
 
-```text
-/refer admin online            # List online players currently working on an open referral
-/refer admin log alts Steve    # Find other accounts sharing an IP address with Steve
-/refer admin log player Steve  # See every IP Steve joined from and their referral status
-/refer admin log ip 203.0.113.42  # See every account seen on an IP address
-/refer admin log remove AltAccount    # Remove an alt referral from counts and leaderboards
-/refer admin log restore InnocentFriend  # Restore a removed referral
-/refer admin reset Steve       # Delete Steve's referral record so they can claim again
-/refer admin raffle month      # Draw a weighted raffle winner from this month's referrals
-```
+- View overall referral totals and online counts: `/refer admin stats`
+- List online players working on an open referral: `/refer admin online`
+- Find other accounts sharing an IP address with Steve: `/refer admin log alts Steve`
+- See every IP Steve joined from and their referral status: `/refer admin log player Steve`
+- See every account seen on an IP address: `/refer admin log ip 203.0.113.42`
+- Remove an alt referral from counts and leaderboards: `/refer admin log remove AltAccount`
+- Restore a removed referral: `/refer admin log restore InnocentFriend`
+- Delete Steve's referral record so they can claim again: `/refer admin reset Steve`
+- Draw a weighted raffle winner from this month's referrals: `/refer admin raffle month`
 
 **What you see in-game for `/refer admin stats`:**
 
@@ -60,12 +57,12 @@ All player commands require `xalirefer.use` (enabled for everyone by default).
 
 | Command | Console? | Description |
 |---|---|---|
-| `/refer` | Player only | Shows your referral address, totals, rank, pending count, and referral progress. Opens `menu.main` instead when XaliMenu is installed and `menu.open-on-root: true`. |
-| `/refer help` | Yes | Lists player commands (and admin commands if you have `xalirefer.admin`). |
-| `/refer info [player]` | Yes *(with `[player]`)* | Shows totals, address, rank, and pending count for yourself or `[player]`. Personal referral progress shows only when checking yourself. |
+| `/refer` | Player only | Shows your referral address, totals, rank, pending count, and progress. Opens `menu.main` instead when XaliMenu is installed and `menu.open-on-root: true`. |
+| `/refer help` | Yes | Lists player commands (plus admin commands if you have `xalirefer.admin`). |
+| `/refer info [player]` | Yes *(with `[player]`)* | Shows totals, address, rank, and pending count for yourself or `[player]`. Personal progress shows only when checking yourself. |
 | `/refer ip` | Player only | Sends `<name>.<domain>` in chat with click-to-copy formatting. |
 | `/refer top [period] [page]` | Yes | Shows the leaderboard for `period` (`all`, `day`, `week`, `month`, `year`, `rolling_day`, `rolling_week`, `rolling_month`, `rolling_year`; default `all`). |
-| `/refer list [page]` | Player only | Lists players you referred (newest first) along with their status (`Done`, active progress, or `Not counted`). |
+| `/refer list [page]` | Player only | Lists players you invited (newest first) along with their status (`Done`, active progress, or `Not counted`). |
 | `/refer menu` | Player only | Opens `menu.main` (default `xalirefer:refer`). Requires XaliMenu and `menu.enabled: true`. |
 | `/refer menu top` | Player only | Opens `menu.top` (default `xalirefer:top`). Requires XaliMenu and `menu.enabled: true`. |
 
@@ -90,10 +87,10 @@ All `/refer admin ...` commands require `xalirefer.admin` (operators by default)
 |---|---|---|
 | `/refer admin give <player> [amount]` | `xalirefer.admin` | Adds `amount` (`>= 1`, default `1`) to `<player>`'s bonus referrals. |
 | `/refer admin take <player> [amount]` | `xalirefer.admin` | Subtracts `amount` (`>= 1`, default `1`) from `<player>`'s bonus referrals. Bonus can go negative, while displayed total stays `>= 0`. |
-| `/refer admin setbonus <player> <amount>` | `xalirefer.admin` | Sets `<player>`'s bonus referrals to any whole number (including `0` or negative values). |
-| `/refer admin set <player> <referrer>` | `xalirefer.admin` | Assigns or switches `<player>`'s referrer. Switching an open referral resets playtime to `0`. Refuses self-referrals, mutual or circular referral loops (up to 64 hops), completed referrals, and removed referrals. |
-| `/refer admin redeem <player>` | `xalirefer.admin` | Finishes `<player>`'s open referral right away without waiting for playtime, firing events, notifications, and `completion.commands`. |
-| `/refer admin reset <player>` | `xalirefer.admin` | Permanently deletes `<player>`'s referral record so they can claim a new referrer cleanly. Updates the referrer's count if it was already completed. |
+| `/refer admin setbonus <player> <amount>` | `xalirefer.admin` | Sets `<player>`'s bonus referrals to any whole number (including `0` or negative numbers). |
+| `/refer admin set <player> <referrer>` | `xalirefer.admin` | Sets or switches `<player>`'s referrer. Switching an open referral resets playtime to `0`. Blocks self-referrals, loops (up to 64 hops), completed referrals, and removed referrals. |
+| `/refer admin redeem <player>` | `xalirefer.admin` | Finishes `<player>`'s open referral right away without waiting for playtime. Fires events, messages, and `completion.commands`. |
+| `/refer admin reset <player>` | `xalirefer.admin` | Permanently deletes `<player>`'s referral record so they can claim a new referrer. Updates the referrer's count if it was already completed. |
 | `/refer admin raffle [period]` | `xalirefer.admin` | Refreshes leaderboards and draws a weighted random winner (1 ticket per referral in `period`, default `all`). |
 
 ### Configuration, Menus, and Debugging
@@ -112,7 +109,7 @@ All `/refer admin ...` commands require `xalirefer.admin` (operators by default)
 | `/refer admin log alts <player> [page]` | `xalirefer.admin`, `xalirefer.log` | Lists other accounts sharing an IP with `<player>`, the shared addresses, and each account's referral status. |
 | `/refer admin log ip <address> [page]` | `xalirefer.admin`, `xalirefer.log` | Lists every account seen on `<address>`. Quotes around IPv6 addresses (like `"::1"`) are optional and stripped automatically. |
 | `/refer admin log remove <player>` | `xalirefer.admin`, `xalirefer.log`, `xalirefer.review` | Removes `<player>`'s referral from counts, leaderboards, placeholders, and raffles, and stops playtime tracking. Does not undo already-run `completion.commands`. |
-| `/refer admin log restore <player>` | `xalirefer.admin`, `xalirefer.log`, `xalirefer.review` | Restores a removed referral. Finishes immediately if they already reached `playtime.requirement`. |
+| `/refer admin log restore <player>` | `xalirefer.admin`, `xalirefer.log`, `xalirefer.review` | Restores a removed referral. Finishes right away if they already reached `playtime.requirement`. |
 
 ## Permissions
 
@@ -129,15 +126,22 @@ All `/refer admin ...` commands require `xalirefer.admin` (operators by default)
 
 ## Quick LuckPerms Setup
 
-```text
-# Default player access (already true by default; run only if setting every node by hand)
-/lp group default permission set xalirefer.use true
+Default player access (`xalirefer.use` is already `true` by default; run only if setting permissions by hand):
 
-# Moderators: referral management and read-only IP/alt logs
+```text
+/lp group default permission set xalirefer.use true
+```
+
+Moderators (referral management and read-only IP/alt logs):
+
+```text
 /lp group moderator permission set xalirefer.admin true
 /lp group moderator permission set xalirefer.log true
+```
 
-# Admins: full alt review (remove/restore) and vanish visibility
+Admins (full alt review with remove/restore and vanish visibility):
+
+```text
 /lp group admin permission set xalirefer.admin true
 /lp group admin permission set xalirefer.log true
 /lp group admin permission set xalirefer.review true
@@ -145,4 +149,4 @@ All `/refer admin ...` commands require `xalirefer.admin` (operators by default)
 ```
 
 > [!WARNING]
-> Only give `xalirefer.admin` to trusted staff — it allows changing bonus points, completing referrals manually, resetting records, running raffles, and reloading configs.
+> Only give `xalirefer.admin` to trusted staff — it allows changing bonus points, finishing referrals manually, resetting records, running raffles, and reloading configs.

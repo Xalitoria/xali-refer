@@ -23,7 +23,7 @@ import mc.xalitoria.refer.paper.data.config.MainConfig
 import mc.xalitoria.refer.paper.data.config.MessageConfig
 import mc.xalitoria.refer.paper.data.constants.Permissions
 import mc.xalitoria.refer.paper.data.db.DatabaseManager
-import mc.xalitoria.refer.paper.data.db.repository.IpRepository
+import mc.xalitoria.refer.paper.data.db.repository.Claim
 import mc.xalitoria.refer.paper.data.db.repository.PlayerRepository
 import mc.xalitoria.refer.paper.data.db.repository.ReferralRepository
 import mc.xalitoria.refer.paper.external.MenuHook
@@ -35,9 +35,7 @@ import mc.xalitoria.refer.paper.service.ReferralService
 import mc.xalitoria.refer.paper.service.ReferralUpdate
 import mc.xalitoria.refer.paper.webhook.WebhookDispatcher
 import net.kyori.adventure.text.Component
-import net.xalitoria.playtime.PlaytimeListener
 import net.xalitoria.playtime.XaliPlaytimeApi
-import net.xalitoria.refer.event.CancellableReferEvent
 import net.xalitoria.refer.event.ReferralBonusChangeEvent
 import net.xalitoria.refer.event.ReferralClaimEvent
 import net.xalitoria.refer.event.ReferralCompleteEvent
@@ -49,8 +47,8 @@ import org.bukkit.Server
 import org.bukkit.command.CommandSender
 import org.bukkit.entity.Player
 import org.bukkit.event.Event
-import org.bukkit.plugin.Plugin
 import java.lang.reflect.Proxy
+import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.nio.file.Files
 import java.nio.file.Path
@@ -63,7 +61,6 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
-import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -476,6 +473,18 @@ class CommandAndServiceTest {
         assertEquals(emptyList(), ReferralRepository.takeUnannounced(alice.uuid))
     }
 
+    @Test
+    fun `invalidated referral cache entries still credit playtime against DB`() = runBlocking<Unit> {
+        val alice = joinPlayer("Alice")
+        val bob = joinPlayer("Bob")
+        // Bob joined with no referral yet (cache holds null); leave() invalidates the cache entry (at = 0L).
+        runtime.service.leave(bob.uuid)
+        assertEquals(Claim.Created, ReferralRepository.claim(bob.uuid, "Bob", alice.uuid))
+        // Even with the invalidated cached Read(null, at = 0L), credit() must still write playtime to DB.
+        runtime.service.credit(bob.uuid, 10_000L)
+        assertEquals(10_000L, ReferralRepository.get(bob.uuid)?.playtimeMillis)
+    }
+
     // --- Test doubles ---------------------------------------------------------------------------------------
 
     private class FakeSender(val name: String, val permissions: MutableSet<String>) {
@@ -486,10 +495,7 @@ class CommandAndServiceTest {
         ) { _, method, args ->
             when (method.name) {
                 "getName" -> name
-                "hasPermission" -> {
-                    val perm = args[0].toString()
-                    perm in permissions || "*" in permissions
-                }
+                "hasPermission" -> args[0].toString() in permissions || "*" in permissions
                 "sendMessage" -> {
                     args?.filterIsInstance<Component>()?.forEach { messages.add(it) }
                     null
@@ -523,13 +529,8 @@ class CommandAndServiceTest {
                 "isOnline" -> true
                 "getPlayer" -> proxy
                 "getFirstPlayed" -> 0L
-                "getAddress" -> InetSocketAddress.createUnresolved(ip, 50000).let {
-                    InetSocketAddress(java.net.InetAddress.getByName(ip), 50000)
-                }
-                "hasPermission" -> {
-                    val perm = args[0].toString()
-                    perm in permissions || "*" in permissions
-                }
+                "getAddress" -> InetSocketAddress(InetAddress.getByName(ip), 50000)
+                "hasPermission" -> args[0].toString() in permissions || "*" in permissions
                 "sendMessage" -> {
                     args?.filterIsInstance<Component>()?.forEach { messages.add(it) }
                     null
@@ -590,11 +591,9 @@ class CommandAndServiceTest {
             override fun isVanished(player: Player): Boolean = onlinePlayers[player.uniqueId]?.vanished == true
 
             override fun canSee(viewer: CommandSender?, target: Player): Boolean {
-                val targetVanished = isVanished(target)
-                if (!targetVanished) return true
+                if (!isVanished(target)) return true
                 if (viewer == null) return false
-                if (viewer !is Player) return true
-                if (viewer.uniqueId == target.uniqueId) return true
+                if (viewer !is Player || viewer.uniqueId == target.uniqueId) return true
                 return viewer.hasPermission(Permissions.VANISH_BYPASS)
             }
         }

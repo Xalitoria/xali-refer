@@ -26,7 +26,7 @@ object Protocol {
     /** The longest host name there is. */
     const val MAX_HOST = 255
 
-    private val frames = SignedFrames()
+    private val frames = SignedFrames(domain = CHANNEL, replayProtection = true)
 
     /** [message] signed with [secret], made at [now] (milliseconds since the epoch). */
     fun seal(secret: String, message: Joined, now: Long = System.currentTimeMillis()): ByteArray = frames.sealWith(secret, now) {
@@ -42,7 +42,7 @@ object Protocol {
     fun open(secret: String?, frame: ByteArray, now: Long = System.currentTimeMillis()): Joined? = frames.openWith(secret, frame, now) {
         try {
             Joined(UUID(readLong(), readLong()), readUTF())
-        } catch (e: IllegalArgumentException) {
+        } catch (_: IllegalArgumentException) {
             null
         }
     }

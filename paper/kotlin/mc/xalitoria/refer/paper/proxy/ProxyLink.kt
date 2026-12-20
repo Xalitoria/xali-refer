@@ -29,10 +29,7 @@ class ProxyLink(private val plugin: XaliRefer, private val secret: String) : Plu
         if (channel != Protocol.CHANNEL) return
         // Anything a client can send to a plugin channel reaches here too, so only a signed message is acted on.
         val joined = runCatching { Protocol.open(secret, message) }.getOrNull()
-        if (joined == null) {
-            debug("Ignored a message from {0} with a missing or wrong signature", player.name)
-            return
-        }
+            ?: return debug("Ignored a message from {0} with a missing or wrong signature", player.name)
         // It reaches the server on the connection of the player it is about; anything else is not the proxy's doing.
         if (joined.player != player.uniqueId) return
         val firstPlayed = player.firstPlayed

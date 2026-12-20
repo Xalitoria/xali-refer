@@ -17,7 +17,7 @@ subprojects {
         "velocity" -> "mc.xalitoria.refer.velocity"
         else -> error("No group for $path")
     }
-    version = "0.7.3"
+    version = "0.7.4"
 }
 
 tasks.named("build") {
@@ -28,7 +28,8 @@ paper {
     name = "XaliRefer"
     main = "mc.xalitoria.refer.paper.XaliRefer"
     prefix = "XaliRefer"
-    author = "audizian"
+    author = "Xalitoria"
+    authors += "audizian"
     website = "https://github.com/Xalitoria/xali-refer"
     description = "Join with a player's referral address and earn points for them while you play."
     apiVersion = "26.2"
@@ -50,7 +51,8 @@ velocity {
     name = "XaliRefer"
     id = "xalirefer"
     main = "mc.xalitoria.refer.velocity.XaliRefer"
-    author = "audizian"
+    author = "Xalitoria"
+    authors += "audizian"
     url = "https://github.com/Xalitoria/xali-refer"
     description = "Tells the servers which address a player joined with, so they can credit the referral."
     relocateSources = true

@@ -2,7 +2,8 @@ package mc.xalitoria.refer.paper.external
 
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Path
-import java.nio.file.StandardCopyOption
+import java.nio.file.StandardCopyOption.ATOMIC_MOVE
+import java.nio.file.StandardCopyOption.REPLACE_EXISTING
 import kotlin.io.path.copyTo
 import kotlin.io.path.createDirectories
 import kotlin.io.path.deleteIfExists
@@ -16,7 +17,7 @@ object ShippedMenus {
     const val NAMESPACE = "xalirefer"
 
     /** The names of the menus, each `xalirefer:<name>`: the namespace says whose they are, so no name repeats it. */
-    val NAMES = listOf("refer", "top")
+    val NAMES = ["refer", "top"]
 
     /** The id of the shipped menu [name]. */
     fun id(name: String): String = "$NAMESPACE:$name"
@@ -57,13 +58,11 @@ object ShippedMenus {
         val staged = folder.resolve("$name.conf.tmp")
         try {
             staged.writeText(text, Charsets.UTF_8)
-            if (target.exists()) {
-                target.copyTo(folder.resolve("$name.conf.bak"), overwrite = true)
-            }
+            if (target.exists()) target.copyTo(folder.resolve("$name.conf.bak"), overwrite = true)
             try {
-                staged.moveTo(target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+                staged.moveTo(target, REPLACE_EXISTING, ATOMIC_MOVE)
             } catch (_: AtomicMoveNotSupportedException) {
-                staged.moveTo(target, StandardCopyOption.REPLACE_EXISTING)
+                staged.moveTo(target, REPLACE_EXISTING)
             }
         } finally {
             staged.deleteIfExists()

@@ -3,7 +3,6 @@ package mc.xalitoria.refer.paper.external
 import com.xalitoria.util.time.Period
 import mc.xalitoria.refer.paper.ReferRuntime
 import mc.xalitoria.refer.paper.XaliRefer
-import mc.xalitoria.refer.paper.service.ReferralService
 import me.clip.placeholderapi.expansion.PlaceholderExpansion
 import org.bukkit.OfflinePlayer
 
@@ -33,22 +32,31 @@ class ReferExpansion(private val runtime: ReferRuntime, private val version: Str
     constructor(plugin: XaliRefer) : this(plugin, plugin.pluginMeta.version)
 
     override fun getIdentifier() = "xrefer"
-    override fun getAuthor() = "audizian"
+    override fun getAuthor() = "Xalitoria"
     override fun getVersion() = version
     override fun persist() = true
 
     override fun onRequest(player: OfflinePlayer?, params: String): String? {
         val service = runtime.service
         val key = params.lowercase()
-        if (key.startsWith("top_")) return top(key.removePrefix("top_"))
+        if (key.startsWith("top_")) {
+            val rest = key.removePrefix("top_")
+            val split = Period.split(rest)
+            val after = split?.rest ?: rest
+            val place = after.substringBefore('_').toIntOrNull() ?: return null
+            val entry = service.leaderboard(split?.period ?: Period.ALL).getOrNull(place - 1)
+            return when (after.substringAfter('_', "")) {
+                "name"     -> entry?.standing?.name.orEmpty()
+                "count"    -> entry?.standing?.total?.toString().orEmpty()
+                "position" -> entry?.position?.toString().orEmpty()
+                else       -> null
+            }
+        }
         if (key == "required" || key == "required_formatted") {
             val seconds = service.required / 1000L
             return if (key == "required") seconds.toString() else service.words(seconds)
         }
-        if (key == "online_active") {
-            val viewer = player?.player
-            return service.countOnlineActiveReferrals(viewer).toString()
-        }
+        if (key == "online_active") return service.countOnlineActiveReferrals(player?.player).toString()
 
         val uuid = player?.uniqueId ?: return ""
         return when (key) {
@@ -69,19 +77,6 @@ class ReferExpansion(private val runtime: ReferRuntime, private val version: Str
                 key.startsWith("count_") -> Period.parse(key.removePrefix("count_"))?.let { service.countIn(uuid, it).toString() }
                 else -> null
             }
-        }
-    }
-
-    private fun top(rest: String): String? {
-        val split = Period.split(rest)
-        val after = split?.rest ?: rest
-        val place = after.substringBefore('_').toIntOrNull() ?: return null
-        val entry = runtime.service.leaderboard(split?.period ?: Period.ALL).getOrNull(place - 1)
-        return when (after.substringAfter('_', "")) {
-            "name" -> entry?.standing?.name.orEmpty()
-            "count" -> entry?.standing?.total?.toString().orEmpty()
-            "position" -> entry?.position?.toString().orEmpty()
-            else -> null
         }
     }
 }

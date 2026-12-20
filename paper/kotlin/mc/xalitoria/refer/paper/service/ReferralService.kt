@@ -2,10 +2,10 @@ package mc.xalitoria.refer.paper.service
 
 import com.xalitoria.util.cache.OfflineCache
 import com.xalitoria.util.kotlin.ticks
-import com.xalitoria.util.message.SafeFiller
-import com.xalitoria.util.message.TimeWords
+import com.xalitoria.util.strings.SafeFiller
+import com.xalitoria.util.strings.TimeWords
 import com.xalitoria.util.message.fail
-import com.xalitoria.util.message.localeOf
+import com.xalitoria.util.strings.localeOf
 import com.xalitoria.util.message.send
 import com.xalitoria.util.serial.toUuidOrNull
 import com.xalitoria.util.time.Period
@@ -27,6 +27,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import mc.xalitoria.refer.paper.ReferRuntime
 import mc.xalitoria.refer.paper.XaliRefer.Companion.debug
+import mc.xalitoria.refer.paper.data.config.MainConfig
 import mc.xalitoria.refer.paper.data.db.repository.Claim
 import mc.xalitoria.refer.paper.data.db.repository.IpRepository
 import mc.xalitoria.refer.paper.data.db.repository.PlayerRepository
@@ -225,7 +226,7 @@ class ReferralService(private val runtime: ReferRuntime) {
     private val msg get() = runtime.messages
 
     @Volatile
-    private var cachedRequiredConfig: mc.xalitoria.refer.paper.data.config.MainConfig? = null
+    private var cachedRequiredConfig: MainConfig? = null
 
     @Volatile
     private var cachedRequiredMillis: Long = 0L
@@ -325,7 +326,7 @@ class ReferralService(private val runtime: ReferRuntime) {
             }
 
             val completed = arrival.unannounced
-            if (completed.isNotEmpty()) sendIfPresent(player, msg.referral.completedWhileAway(filler(), completed.size, completed.joinToString(", ")))
+            if (completed.isNotEmpty()) sendIfPresent(player, msg.referral.completedWhileAway(filler(), completed.size, completed.joinToString()))
         }
     }
 
@@ -337,51 +338,40 @@ class ReferralService(private val runtime: ReferRuntime) {
      */
     suspend fun refer(player: Player, host: String, firstPlayed: Long) {
         val name = referrerName(host) ?: return
-        if (name in config.referral.reserved.map { it.trim().lowercase() }) return
+        if (config.referral.reserved.any { it.trim().equals(name, ignoreCase = true) }) return
         val uuid = player.uniqueId
         debug("{0} joined with the address of {1}", player.name, name)
 
-        if (name.equals(player.name, ignoreCase = true)) {
-            sendIfPresent(player, msg.referral.self)
-            return
-        }
+        if (name.equals(player.name, ignoreCase = true)) return sendIfPresent(player, msg.referral.self)
 
         lockFor(uuid).withLock {
             PlayerRepository.seen(uuid, player.name)
-            val referrer = PlayerRepository.byName(name) ?: knownToServer(name, excludeUuid = uuid)
-            if (referrer == null) {
-                sendIfPresent(player, msg.referral.unknownReferrer(filler(), name))
-                return
-            }
-            if (referrer.uuid == uuid) {
-                sendIfPresent(player, msg.referral.self)
-                return
-            }
+            val referrer = PlayerRepository.byName(name)
+                ?: runtime.bukkitServer.getOfflinePlayerIfCached(name)?.takeIf { it.hasPlayedBefore() }?.let { offline ->
+                    Profile(offline.uniqueId, offline.name ?: name).also {
+                        if (it.uuid != uuid) {
+                            PlayerRepository.seen(it.uuid, it.name)
+                            debug("{0} was not in the database; added from the server's cache", it.name)
+                        }
+                    }
+                }
+                ?: return sendIfPresent(player, msg.referral.unknownReferrer(filler(), name))
+            if (referrer.uuid == uuid) return sendIfPresent(player, msg.referral.self)
 
             val lockIn = config.referral.lockIn
             val existing = ReferralRepository.info(uuid)
             val existingRef = existing?.referral?.takeUnless { it.isSelf }
             if (existingRef != null) {
                 if (existingRef.referrer == referrer.uuid) return
-                if (existingRef.isRedeemed) {
-                    sendIfPresent(player, msg.referral.alreadyCompleted)
-                    return
-                }
-                if (existingRef.isRemoved) {
-                    sendIfPresent(player, msg.referral.alreadyReferred)
-                    return
-                }
-                if (lockIn) {
-                    sendIfPresent(player, msg.referral.locked(filler(), existing.referrerName))
-                    return
-                }
+                if (existingRef.isRedeemed) return sendIfPresent(player, msg.referral.alreadyCompleted)
+                if (existingRef.isRemoved) return sendIfPresent(player, msg.referral.alreadyReferred)
+                if (lockIn) return sendIfPresent(player, msg.referral.locked(filler(), existing.referrerName))
             } else {
                 val window = config.referral.window()
                 val dbFirst = PlayerRepository.firstSeen(uuid) ?: 0L
-                val earliest = listOf(firstPlayed, dbFirst).filter { it > 0L }.minOrNull() ?: 0L
+                val earliest = [firstPlayed, dbFirst].filter { it > 0L }.minOrNull() ?: 0L
                 if (window.isPositive() && earliest > 0L && System.currentTimeMillis() - earliest > window.inWholeMilliseconds) {
-                    sendIfPresent(player, msg.referral.tooLate(filler(), words(window.inWholeSeconds)))
-                    return
+                    return sendIfPresent(player, msg.referral.tooLate(filler(), words(window.inWholeSeconds)))
                 }
             }
 
@@ -434,10 +424,7 @@ class ReferralService(private val runtime: ReferRuntime) {
                 is Claim.Already -> if (claim.referrer != referrer.uuid) {
                     when {
                         claim.redeemed -> sendIfPresent(player, msg.referral.alreadyCompleted)
-                        lockIn && !claim.removed -> {
-                            val currentName = PlayerRepository.get(claim.referrer)?.name ?: "?"
-                            sendIfPresent(player, msg.referral.locked(f, currentName))
-                        }
+                        lockIn && !claim.removed -> sendIfPresent(player, msg.referral.locked(f, PlayerRepository.get(claim.referrer)?.name ?: "?"))
                         else -> sendIfPresent(player, msg.referral.alreadyReferred)
                     }
                 }
@@ -457,9 +444,8 @@ class ReferralService(private val runtime: ReferRuntime) {
                 if (existingRef.isRedeemed) return@withLock SetOutcome.AlreadyRedeemed
                 if (existingRef.isRemoved) return@withLock SetOutcome.Removed
             }
-            val onlineReferred = runtime.bukkitServer.getPlayer(referred.uuid)
             val event = ReferralClaimEvent(
-                player = onlineReferred,
+                player = runtime.bukkitServer.getPlayer(referred.uuid),
                 playerUuid = referred.uuid,
                 playerName = referred.name,
                 referrerUuid = referrer.uuid,
@@ -508,16 +494,6 @@ class ReferralService(private val runtime: ReferRuntime) {
         }
     }
 
-    private suspend fun knownToServer(name: String, excludeUuid: UUID): Profile? {
-        val offline = runtime.bukkitServer.getOfflinePlayerIfCached(name)?.takeIf { it.hasPlayedBefore() } ?: return null
-        val profile = Profile(offline.uniqueId, offline.name ?: name)
-        if (profile.uuid != excludeUuid) {
-            PlayerRepository.seen(profile.uuid, profile.name)
-            debug("{0} was not in the database; added from the server's cache", profile.name)
-        }
-        return profile
-    }
-
     /** The player leaves; what they earned since the last credit still arrives, and is counted. */
     fun leave(uuid: UUID) {
         referrals.invalidate(uuid)
@@ -533,13 +509,13 @@ class ReferralService(private val runtime: ReferRuntime) {
      * one, and completes it if it is enough.
      */
     suspend fun credit(player: UUID, millis: Long) {
-        // Fast-path: skip lock and DB entirely when this player is already known to have no open referral.
+        // Fast-path: skip lock and DB entirely when this player is freshly known to have no open referral.
         val cached = referrals.peek(player)
-        if (cached != null && cached.value?.referral?.isOpen != true) return
+        if (cached != null && cached.at > 0L && cached.value?.referral?.isOpen != true) return
         var completed = false
         lockFor(player).withLock {
             val rechecked = referrals.peek(player)
-            if (rechecked != null && rechecked.value?.referral?.isOpen != true) return
+            if (rechecked != null && rechecked.at > 0L && rechecked.value?.referral?.isOpen != true) return
             val total = try {
                 ReferralRepository.addPlaytime(player, millis)
             } catch (e: CancellationException) {
@@ -549,18 +525,18 @@ class ReferralService(private val runtime: ReferRuntime) {
                 return
             }
             if (total == null) {
-                if (referrals.peek(player)?.value?.referral?.let { !it.isRemoved && !it.isSelf } == true) refreshReferral(player)
+                if (referrals.peek(player)?.takeIf { it.at > 0L }?.value?.referral?.let { !it.isRemoved && !it.isSelf } == true) {
+                    refreshReferral(player)
+                }
                 return
             }
-            val current = referrals.peek(player)?.value
+            val current = referrals.peek(player)?.takeIf { it.at > 0L }?.value
             if (current != null && current.referral.isOpen) {
                 referrals.put(player, current.copy(referral = current.referral.copy(playtimeMillis = total)))
             } else {
                 refreshReferral(player)
             }
-            if (total >= required) {
-                completed = completeLocked(player, source = "playtime") is CompleteOutcome.Completed
-            }
+            if (total >= required) completed = completeLocked(player, source = "playtime") is CompleteOutcome.Completed
         }
         if (completed) refreshBoard()
     }
@@ -703,7 +679,7 @@ class ReferralService(private val runtime: ReferRuntime) {
         includeVanished: Boolean = false,
     ): List<OnlineEntry> {
         val visible = runtime.bukkitServer.onlinePlayers.filter { includeVanished || runtime.vanish.canSee(viewer, it) }
-        if (visible.isEmpty()) return emptyList()
+        if (visible.isEmpty()) return []
         val infos = ReferralRepository.infos(visible.map { it.uniqueId })
         val req = required
         return visible.mapNotNull { player ->
@@ -811,7 +787,7 @@ class ReferralService(private val runtime: ReferRuntime) {
         val referral = ReferralRepository.get(referred) ?: return CompleteOutcome.NotApplicable
         if (!referral.isOpen) return CompleteOutcome.NotApplicable
 
-        val names = PlayerRepository.getAll(listOf(referred, referral.referrer))
+        val names = PlayerRepository.getAll([referred, referral.referrer])
         val playerName = names[referred]?.name ?: "?"
         val referrerName = names[referral.referrer]?.name ?: "?"
         val referredOnline = runtime.bukkitServer.getPlayer(referred)
@@ -852,19 +828,17 @@ class ReferralService(private val runtime: ReferRuntime) {
             }
 
             // Fire post-completion Bukkit event (ConditionalEvents / third-party plugins).
-            runtime.callEvent(
-                ReferralCompletedEvent(
-                    referredPlayer = referredOnline,
-                    referrerPlayer = referrerOnline,
-                    referredUuid = referred,
-                    referredName = playerName,
-                    referrerUuid = referral.referrer,
-                    referrerName = referrerName,
-                    playtimeMillis = referral.playtimeMillis,
-                    referrerTotal = standing.total,
-                    source = source,
-                ),
-            )
+            runtime.callEvent(ReferralCompletedEvent(
+                referredPlayer = referredOnline,
+                referrerPlayer = referrerOnline,
+                referredUuid = referred,
+                referredName = playerName,
+                referrerUuid = referral.referrer,
+                referrerName = referrerName,
+                playtimeMillis = referral.playtimeMillis,
+                referrerTotal = standing.total,
+                source = source,
+            ))
 
             // Fire XaliMenu `xalirefer:completed` activator for online participants.
             referredOnline?.let {
@@ -1048,16 +1022,7 @@ class ReferralService(private val runtime: ReferRuntime) {
                 sendIfPresent(onlineReferrer, msg.referral.completedReferrer(filler(), event.referredName.ifBlank { "?" }, standing.total))
             }
         }
-        if (event.kind in setOf(
-                RedisReferEvent.COMPLETED,
-                RedisReferEvent.REMOVED,
-                RedisReferEvent.RESTORED,
-                RedisReferEvent.RESET,
-                RedisReferEvent.BONUS_CHANGED,
-            )
-        ) {
-            refreshBoard()
-        }
+        if (event.kind in BOARD_REFRESH_EVENTS) refreshBoard()
     }
 
     private fun invalidateReferrerLists(vararg referrers: UUID) {
@@ -1156,6 +1121,13 @@ class ReferralService(private val runtime: ReferRuntime) {
         private const val LOCK_STRIPES = 64
         private const val MENU_LIST_LIMIT = 100
         private val NAME = Regex("[a-z0-9_]{1,24}")
+        private val BOARD_REFRESH_EVENTS = setOf(
+            RedisReferEvent.COMPLETED,
+            RedisReferEvent.REMOVED,
+            RedisReferEvent.RESTORED,
+            RedisReferEvent.RESET,
+            RedisReferEvent.BONUS_CHANGED,
+        )
 
         private val ONLINE_ORDER: Comparator<OnlineEntry> = compareBy<OnlineEntry>(
             { entry ->
@@ -1186,8 +1158,7 @@ class ReferralService(private val runtime: ReferRuntime) {
             if (total <= 0L) return null
             var ticket = random.nextLong(total)
             for (entry in entries) {
-                val tickets = entry.standing.total.toLong().coerceAtLeast(0L)
-                ticket -= tickets
+                ticket -= entry.standing.total.toLong().coerceAtLeast(0L)
                 if (ticket < 0L) return Profile(entry.standing.uuid, entry.standing.name)
             }
             return null

@@ -22,8 +22,8 @@ import kotlin.io.path.createDirectories
 import kotlin.io.path.writeText
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
-import kotlin.test.assertTrue
 
 class ProxyRelayTest {
     @Test
@@ -109,7 +109,7 @@ class ProxyRelayTest {
             val channelId = MinecraftChannelIdentifier.from(Protocol.CHANNEL)
             val msgEvent = PluginMessageEvent(player, serverConn, channelId, ByteArray(4))
             plugin.onPluginMessage(msgEvent)
-            assertTrue(!msgEvent.result.isAllowed)
+            assertFalse(msgEvent.result.isAllowed)
 
             plugin.close()
         } finally {

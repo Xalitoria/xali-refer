@@ -39,5 +39,6 @@ interface ReferRuntime {
     fun toggleDebug(): Boolean
     fun runConsoleCommand(command: String)
     fun runOwned(sender: CommandSender, block: () -> Unit)
+    fun runGlobal(block: () -> Unit) = block()
     fun callEvent(event: Event)
 }

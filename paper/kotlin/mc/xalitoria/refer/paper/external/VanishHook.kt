@@ -1,8 +1,9 @@
 package mc.xalitoria.refer.paper.external
 
-import com.xalitoria.util.bukkit.isVanished
-import com.xalitoria.util.bukkit.isVisibleTo
-import com.xalitoria.util.bukkit.seesVanished
+import com.xalitoria.util.paper.isVanished
+import com.xalitoria.util.paper.isVisibleTo
+import com.xalitoria.util.paper.seesVanished
+import de.myzelyam.api.vanish.VanishAPI
 import mc.xalitoria.refer.paper.data.constants.Permissions
 import org.bukkit.command.CommandSender
 import org.bukkit.entity.Player
@@ -20,9 +21,7 @@ interface VanishHook {
 
     companion object {
         fun detect(plugin: Plugin, log: (String) -> Unit): VanishHook {
-            val pm = plugin.server.pluginManager
-            val found = ["PremiumVanish", "SuperVanish"].firstOrNull { pm.isPluginEnabled(it) }
-            if (found == null) {
+            val found = ["PremiumVanish", "SuperVanish"].firstOrNull(plugin.server.pluginManager::isPluginEnabled) ?: run {
                 log("No PremiumVanish/SuperVanish plugin found: using player metadata and Bukkit visibility for vanish respect")
                 return MetadataVanishHook
             }
@@ -49,20 +48,15 @@ object MetadataVanishHook : VanishHook {
  */
 private object SuperVanishHook : VanishHook {
     override fun isVanished(player: Player): Boolean =
-        runCatching { de.myzelyam.api.vanish.VanishAPI.isInvisible(player) }.getOrDefault(false) || player.isVanished()
+        runCatching { VanishAPI.isInvisible(player) }.getOrDefault(false) || player.isVanished()
 
     override fun canSee(viewer: CommandSender?, target: Player): Boolean {
-        val pvVanished = runCatching { de.myzelyam.api.vanish.VanishAPI.isInvisible(target) }.getOrDefault(false)
+        val pvVanished = runCatching { VanishAPI.isInvisible(target) }.getOrDefault(false)
         if (viewer == null) return !pvVanished && !target.isVanished()
         if (viewer !is Player || viewer.uniqueId == target.uniqueId) return true
         if (viewer.hasPermission(Permissions.VANISH_BYPASS)) return true
-        if (pvVanished) {
-            return runCatching { de.myzelyam.api.vanish.VanishAPI.canSee(viewer, target) }
-                .getOrElse { viewer.seesVanished() }
-        }
-        if (target.isVanished()) {
-            return target.isVisibleTo(viewer)
-        }
+        if (pvVanished) return runCatching { VanishAPI.canSee(viewer, target) }.getOrElse { viewer.seesVanished() }
+        if (target.isVanished()) return target.isVisibleTo(viewer)
         return viewer.canSee(target)
     }
 }

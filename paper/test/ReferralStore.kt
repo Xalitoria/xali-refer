@@ -1,9 +1,7 @@
-import com.zaxxer.hikari.HikariConfig
-import com.zaxxer.hikari.HikariDataSource
 import com.xalitoria.util.time.Period
 import com.xalitoria.util.time.PeriodClock
-import java.time.LocalDateTime
-import java.time.ZoneOffset
+import com.zaxxer.hikari.HikariConfig
+import com.zaxxer.hikari.HikariDataSource
 import kotlinx.coroutines.runBlocking
 import mc.xalitoria.refer.paper.data.config.MainConfig
 import mc.xalitoria.refer.paper.data.db.DatabaseManager
@@ -11,9 +9,15 @@ import mc.xalitoria.refer.paper.data.db.repository.Claim
 import mc.xalitoria.refer.paper.data.db.repository.PlayerRepository
 import mc.xalitoria.refer.paper.data.db.repository.ReferralRepository
 import mc.xalitoria.refer.paper.data.db.tables.ReferralTable
+import mc.xalitoria.refer.paper.data.model.Ranked
+import mc.xalitoria.refer.paper.data.model.Standing
+import mc.xalitoria.refer.paper.service.ReferralService
 import org.jetbrains.exposed.v1.jdbc.insert
 import java.nio.file.Files
+import java.time.LocalDateTime
+import java.time.ZoneOffset
 import java.util.UUID
+import kotlin.random.Random
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -48,7 +52,7 @@ class ReferralStore {
         }
     }
 
-    private fun run(block: suspend () -> Unit) = runBlocking { block() }
+    private fun run(block: suspend () -> Unit) = runBlocking<Unit> { block() }
 
     @Test
     fun `players are found by name in any case, the latest holder of a name first`() = run {
@@ -59,6 +63,9 @@ class ReferralStore {
         PlayerRepository.seen(newer, "alice")
         assertEquals(newer, PlayerRepository.byName("ALICE")?.uuid)
         PlayerRepository.seen(alice, "AliceRenamed")
+        assertEquals("AliceRenamed", PlayerRepository.get(alice)?.name)
+        PlayerRepository.seen(alice, "")
+        PlayerRepository.seen(alice, "   ")
         assertEquals("AliceRenamed", PlayerRepository.get(alice)?.name)
     }
 
@@ -233,8 +240,8 @@ class ReferralStore {
 
     @Test
     fun `places skip after a tie`() {
-        fun standing(name: String, total: Int) = mc.xalitoria.refer.paper.data.model.Standing(UUID.randomUUID(), name, total, 0)
-        val ranked = ReferralRepository.rank(listOf(standing("b", 3), standing("a", 3), standing("c", 2), standing("d", 0)))
+        fun standing(name: String, total: Int) = Standing(UUID.randomUUID(), name, total, 0)
+        val ranked = ReferralRepository.rank([standing("b", 3), standing("a", 3), standing("c", 2), standing("d", 0)])
         assertEquals(listOf("a" to 1, "b" to 1, "c" to 3), ranked.map { it.standing.name to it.position })
     }
 
@@ -344,7 +351,7 @@ class ReferralStore {
         ReferralRepository.redeem(dave, now = 4_000)
 
         // Batched infos returns all matching referrals in one query.
-        val infos = ReferralRepository.infos(listOf(bob, carol, dave, alice))
+        val infos = ReferralRepository.infos([bob, carol, dave, alice])
         assertEquals(setOf(bob, carol, dave), infos.keys)
         assertEquals("Alice", infos[bob]?.referrerName)
 
@@ -403,11 +410,11 @@ class ReferralStore {
 
     @Test
     fun `weighted raffle draw handles sums exceeding Int MAX_VALUE without overflow`() {
-        val entries = listOf(
-            mc.xalitoria.refer.paper.data.model.Ranked(1, mc.xalitoria.refer.paper.data.model.Standing(alice, "Alice", 0, 1_500_000_000)),
-            mc.xalitoria.refer.paper.data.model.Ranked(2, mc.xalitoria.refer.paper.data.model.Standing(bob, "Bob", 0, 1_500_000_000)),
-        )
-        val winner = mc.xalitoria.refer.paper.service.ReferralService.draw(entries, kotlin.random.Random(42))
+        val entries = [
+            Ranked(1, Standing(alice, "Alice", 0, 1_500_000_000)),
+            Ranked(2, Standing(bob, "Bob", 0, 1_500_000_000)),
+        ]
+        val winner = ReferralService.draw(entries, Random(42))
         assertNotNull(winner)
         assertTrue(winner.uuid == alice || winner.uuid == bob)
     }
@@ -419,8 +426,22 @@ class ReferralStore {
         val first = ReferralRepository.addBonusAndStanding(alice, "Alice", Int.MAX_VALUE - 5)
         assertEquals(Int.MAX_VALUE - 5, first.bonus)
         assertEquals(Int.MAX_VALUE - 4, first.total)
-        val saturated = ReferralRepository.addBonusAndStanding(alice, "Alice", 100)
+        val saturated = ReferralRepository.addBonusAndStanding(alice, "Alice", Int.MAX_VALUE - 5)
         assertEquals(Int.MAX_VALUE, saturated.bonus)
         assertEquals(Int.MAX_VALUE, saturated.total)
+    }
+
+    @Test
+    fun `mutual and circular referrals are rejected while removed edges do not block`() = run {
+        // Alice -> Bob (Bob referred Alice)
+        assertEquals(Claim.Created, ReferralRepository.claim(alice, "Alice", bob))
+        // Mutual: Bob -> Alice must be refused as Claim.Self
+        assertEquals(Claim.Self, ReferralRepository.claim(bob, "Bob", alice))
+        // Chain: Carol -> Alice -> Bob; 3-cycle Bob -> Carol must be refused as Claim.Self
+        assertEquals(Claim.Created, ReferralRepository.claim(carol, "Carol", alice))
+        assertEquals(Claim.Self, ReferralRepository.claim(bob, "Bob", carol))
+        // Removing Alice -> Bob breaks the cycle so Bob -> Carol is allowed.
+        assertTrue(ReferralRepository.remove(alice, by = "admin"))
+        assertEquals(Claim.Created, ReferralRepository.claim(bob, "Bob", carol))
     }
 }

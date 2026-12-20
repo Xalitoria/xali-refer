@@ -1,9 +1,10 @@
 package mc.xalitoria.refer.paper.external
 
-import com.xalitoria.util.bukkit.runTask
+import com.xalitoria.util.paper.runTask
 import com.xalitoria.util.message.send
 import com.xalitoria.util.time.Period
 import mc.xalitoria.refer.paper.XaliRefer
+import mc.xalitoria.refer.paper.service.ReferralService.Progress
 import net.xalitoria.menu.Action
 import net.xalitoria.menu.ActivatorFilter
 import net.xalitoria.menu.ActivatorSource
@@ -36,28 +37,24 @@ class MenuHook(private val plugin: XaliRefer) {
     init {
         api.registerCatalog(plugin, CATALOG_REFERRALS, REFERRAL_VALUES) { ReferralsCatalog(plugin) }
         api.registerCatalog(plugin, CATALOG_TOP, TOP_VALUES, TOP_SETTINGS) { settings ->
-            val period = Period.parse(settings.string("period", "all")) ?: Period.ALL
-            TopCatalog(plugin, period)
+            TopCatalog(plugin, Period.parse(settings.string("period", "all")) ?: Period.ALL)
         }
         api.registerCatalog(plugin, CATALOG_ONLINE, ONLINE_VALUES, ONLINE_SETTINGS) { settings ->
-            val includeAll = settings.boolean("include-all") ?: settings.boolean("include_all", false)
-            OnlineCatalog(plugin, includeAll)
+            OnlineCatalog(plugin, settings.boolean("include-all", false))
         }
 
         api.registerAction(plugin, ACTION_SHARE) { ShareAddressAction(plugin) }
-        api.registerAction(plugin, ACTION_OPEN) { settings ->
-            val target = settings.string("target", "main").lowercase()
-            OpenMenuAction(this, target)
-        }
+        api.registerAction(plugin, ACTION_OPEN) { settings -> OpenMenuAction(this, settings.string("target", "main").lowercase()) }
 
         api.registerCondition(plugin, CONDITION_HAS_REFERRER) { settings ->
-            val state = settings.string("state", "any").lowercase()
-            HasReferrerCondition(plugin, state)
+            HasReferrerCondition(plugin, settings.string("state", "any").lowercase())
         }
         api.registerCondition(plugin, CONDITION_MIN_REFERRALS) { settings ->
-            val amount = settings.int("amount", 1).coerceAtLeast(0)
-            val period = Period.parse(settings.string("period", "all")) ?: Period.ALL
-            MinReferralsCondition(plugin, amount, period)
+            MinReferralsCondition(
+                plugin,
+                settings.int("amount", 1).coerceAtLeast(0),
+                Period.parse(settings.string("period", "all")) ?: Period.ALL,
+            )
         }
 
         api.registerCompleter(plugin, COMPLETER_PERIODS, Completer { Period.entries.map { it.key } })
@@ -76,11 +73,9 @@ class MenuHook(private val plugin: XaliRefer) {
     /** Has XaliMenu read [menuFolder] (`xalirefer:refer`, `xalirefer:top`). Returns the namespace in effect. */
     fun registerMenus(): String = api.registerMenuFolder(plugin, menuFolder.toFile())
 
-    private fun idOf(name: String): String? = if (name in api.menus) name else api.menuId(plugin, ShippedMenus.current(name))
-
     private fun open(player: Player, name: String): Boolean {
         if (!plugin.config.data.menu.enabled || !player.isOnline) return false
-        val id = idOf(name) ?: return false
+        val id = if (name in api.menus) name else api.menuId(plugin, ShippedMenus.current(name)) ?: return false
         player.runTask(plugin) { api.open(player, id) }
         return true
     }
@@ -109,17 +104,14 @@ class MenuHook(private val plugin: XaliRefer) {
         total: Int,
     ) {
         if (!plugin.config.data.menu.enabled || !target.isOnline) return
-        completedActivator.fire(
-            target,
-            mapOf(
-                "role" to role,
-                "player" to referredName,
-                "player_uuid" to referredUuid.toString(),
-                "referrer" to referrerName,
-                "referrer_uuid" to referrerUuid.toString(),
-                "total" to total.toString(),
-            ),
-        )
+        completedActivator.fire(target, mapOf(
+            "role"          to role,
+            "player"        to referredName,
+            "player_uuid"   to referredUuid.toString(),
+            "referrer"      to referrerName,
+            "referrer_uuid" to referrerUuid.toString(),
+            "total"         to total.toString(),
+        ))
     }
 
     private class ReferralsCatalog(private val plugin: XaliRefer) : Catalog {
@@ -128,8 +120,7 @@ class MenuHook(private val plugin: XaliRefer) {
             val service = plugin.service
             val requiredSec = plugin.config.data.playtime.requirement().inWholeSeconds
             val requiredMs = service.required.coerceAtLeast(1L)
-            val entries = service.cachedReferralsByReferrer(viewer.uniqueId)
-            return entries.map { entry ->
+            return service.cachedReferralsByReferrer(viewer.uniqueId).map { entry ->
                 val ref = entry.referral
                 val millis = service.progress(ref)
                 val state = when {
@@ -147,17 +138,16 @@ class MenuHook(private val plugin: XaliRefer) {
                     ref.isRedeemed -> "Done"
                     else -> "${service.words(millis / 1000)} / ${service.words(requiredSec)}"
                 }
-                val targetPlayer = plugin.server.getPlayer(ref.referred)
-                val visibleOnline = targetPlayer != null && plugin.vanish.canSee(viewer, targetPlayer)
+                val visibleOnline = plugin.server.getPlayer(ref.referred)?.let { plugin.vanish.canSee(viewer, it) } == true
                 mapOf(
-                    "name" to entry.referredName,
-                    "uuid" to ref.referred.toString(),
-                    "status" to statusText,
+                    "name"     to entry.referredName,
+                    "uuid"     to ref.referred.toString(),
+                    "status"   to statusText,
                     "progress" to percent.toString(),
                     "playtime" to service.words(millis / 1000),
                     "required" to service.words(requiredSec),
-                    "state" to state,
-                    "online" to if (visibleOnline) "yes" else "no",
+                    "state"    to state,
+                    "online"   to if (visibleOnline) "yes" else "no",
                 )
             }
         }
@@ -166,22 +156,21 @@ class MenuHook(private val plugin: XaliRefer) {
     private class TopCatalog(private val plugin: XaliRefer, private val period: Period) : Catalog {
         override fun elements(ctx: MenuContext): List<Map<String, String>> = plugin.service.leaderboard(period).map { ranked ->
             mapOf(
-                "position" to ranked.position.toString(),
-                "name" to ranked.standing.name,
-                "uuid" to ranked.standing.uuid.toString(),
-                "count" to ranked.standing.total.toString(),
+                "position"  to ranked.position.toString(),
+                "name"      to ranked.standing.name,
+                "uuid"      to ranked.standing.uuid.toString(),
+                "count"     to ranked.standing.total.toString(),
                 "referrals" to ranked.standing.referrals.toString(),
-                "bonus" to ranked.standing.bonus.toString(),
+                "bonus"     to ranked.standing.bonus.toString(),
             )
         }
     }
 
     private class OnlineCatalog(private val plugin: XaliRefer, private val includeAll: Boolean) : Catalog {
         override fun elements(ctx: MenuContext): List<Map<String, String>> {
-            val viewer = ctx.player
             val service = plugin.service
             val requiredSec = plugin.config.data.playtime.requirement().inWholeSeconds
-            return service.onlineReferralsCached(viewer, includeAll).map { entry ->
+            return service.onlineReferralsCached(ctx.player, includeAll).map { entry ->
                 val state = when {
                     entry.referral.isRemoved -> "removed"
                     entry.referral.isRedeemed -> "done"
@@ -193,14 +182,14 @@ class MenuHook(private val plugin: XaliRefer) {
                     else -> "${service.words(entry.progressMillis / 1000)} / ${service.words(requiredSec)}"
                 }
                 mapOf(
-                    "name" to entry.name,
-                    "uuid" to entry.uuid.toString(),
+                    "name"     to entry.name,
+                    "uuid"     to entry.uuid.toString(),
                     "referrer" to entry.referrerName,
-                    "status" to statusText,
+                    "status"   to statusText,
                     "progress" to entry.progressPercent.toString(),
                     "playtime" to service.words(entry.progressMillis / 1000),
                     "required" to service.words(requiredSec),
-                    "state" to state,
+                    "state"    to state,
                 )
             }
         }
@@ -227,10 +216,9 @@ class MenuHook(private val plugin: XaliRefer) {
         override fun test(ctx: MenuContext): Boolean {
             val progress = plugin.service.progressOf(ctx.player.uniqueId, true)
             return when (state) {
-                "open" -> progress is mc.xalitoria.refer.paper.service.ReferralService.Progress.Open
-                "done" -> progress is mc.xalitoria.refer.paper.service.ReferralService.Progress.Done
-                else -> progress is mc.xalitoria.refer.paper.service.ReferralService.Progress.Open ||
-                    progress is mc.xalitoria.refer.paper.service.ReferralService.Progress.Done
+                "open" -> progress is Progress.Open
+                "done" -> progress is Progress.Done
+                else   -> progress is Progress.Open || progress is Progress.Done
             }
         }
     }
@@ -262,36 +250,36 @@ class MenuHook(private val plugin: XaliRefer) {
         }
 
         private val REFERRAL_VALUES = mapOf(
-            "name" to "Alex",
-            "uuid" to "069a79f4-44e9-4726-a5be-fca90e38aaf5",
-            "status" to "45 minutes / 2 hours",
+            "name"     to "Alex",
+            "uuid"     to "069a79f4-44e9-4726-a5be-fca90e38aaf5",
+            "status"   to "45 minutes / 2 hours",
             "progress" to "37",
             "playtime" to "45 minutes",
             "required" to "2 hours",
-            "state" to "open",
-            "online" to "yes",
+            "state"    to "open",
+            "online"   to "yes",
         )
 
         private val TOP_VALUES = mapOf(
-            "position" to "1",
-            "name" to "Notch",
-            "uuid" to "069a79f4-44e9-4726-a5be-fca90e38aaf5",
-            "count" to "12",
+            "position"  to "1",
+            "name"      to "Notch",
+            "uuid"      to "069a79f4-44e9-4726-a5be-fca90e38aaf5",
+            "count"     to "12",
             "referrals" to "10",
-            "bonus" to "2",
+            "bonus"     to "2",
         )
 
         private val TOP_SETTINGS = mapOf("period" to "all")
 
         private val ONLINE_VALUES = mapOf(
-            "name" to "Alex",
-            "uuid" to "069a79f4-44e9-4726-a5be-fca90e38aaf5",
+            "name"     to "Alex",
+            "uuid"     to "069a79f4-44e9-4726-a5be-fca90e38aaf5",
             "referrer" to "Notch",
-            "status" to "45 minutes / 2 hours",
+            "status"   to "45 minutes / 2 hours",
             "progress" to "37",
             "playtime" to "45 minutes",
             "required" to "2 hours",
-            "state" to "open",
+            "state"    to "open",
         )
 
         private val ONLINE_SETTINGS = mapOf("include-all" to "false")

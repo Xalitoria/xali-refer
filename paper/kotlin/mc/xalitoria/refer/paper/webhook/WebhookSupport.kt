@@ -11,6 +11,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -18,7 +19,6 @@ import kotlinx.serialization.json.putJsonObject
 import mc.xalitoria.refer.paper.data.config.MainConfig.Webhooks
 import mc.xalitoria.refer.paper.data.config.MainConfig.Webhooks.Auth
 import mc.xalitoria.refer.paper.data.config.MainConfig.Webhooks.AuthType
-import mc.xalitoria.refer.paper.data.config.MainConfig.Webhooks.Format
 import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
 import java.io.IOException
@@ -41,6 +41,7 @@ import java.time.Instant
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Base64
+import java.util.Collections
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.RejectedExecutionException
@@ -51,6 +52,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.logging.Logger
 import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
+import kotlin.math.abs
 
 /** Structured JSON payload sent to outgoing webhooks. */
 @Serializable
@@ -97,25 +99,25 @@ object WebhookAuth {
     /** Produces the HTTP headers required to authenticate an outgoing webhook request. */
     fun headersFor(auth: Auth, body: String, nowMillis: Long = System.currentTimeMillis()): Map<String, String> =
         when (auth.type) {
-            AuthType.NONE -> emptyMap()
-            AuthType.BEARER -> {
+            NONE -> emptyMap()
+            BEARER -> {
                 require(auth.token.isNotBlank()) { "webhooks auth.token is required for bearer authentication" }
                 mapOf("Authorization" to "Bearer ${auth.token}")
             }
-            AuthType.HEADER -> {
+            HEADER -> {
                 require(auth.headerName.isNotBlank() && auth.token.isNotBlank()) {
                     "webhooks auth.header-name and auth.token are required for header authentication"
                 }
                 mapOf(auth.headerName to auth.token)
             }
-            AuthType.BASIC -> {
+            BASIC -> {
                 require(auth.username.isNotBlank() || auth.password.isNotBlank()) {
                     "webhooks auth.username/password are required for basic authentication"
                 }
                 val encoded = Base64.getEncoder().encodeToString("${auth.username}:${auth.password}".toByteArray(Charsets.UTF_8))
                 mapOf("Authorization" to "Basic $encoded")
             }
-            AuthType.HMAC_SHA256 -> {
+            HMAC_SHA256 -> {
                 require(auth.secret.isNotBlank()) { "webhooks auth.secret is required for hmac-sha256 authentication" }
                 mapOf(
                     HEADER_TIMESTAMP to nowMillis.toString(),
@@ -135,7 +137,7 @@ object WebhookAuth {
         body: String = "",
         nowMillis: Long = System.currentTimeMillis(),
     ): Map<String, String> = when (auth.type) {
-        AuthType.HMAC_SHA256 -> headersFor(auth, canonicalRequest(method, target, body), nowMillis)
+        HMAC_SHA256 -> headersFor(auth, canonicalRequest(method, target, body), nowMillis)
         else -> headersFor(auth, body, nowMillis)
     }
 
@@ -150,39 +152,41 @@ object WebhookAuth {
         maxSkewSeconds: Long = 300L,
         nowMillis: Long = System.currentTimeMillis(),
     ): Boolean = when (auth.type) {
-        AuthType.NONE -> false
-        AuthType.BEARER -> {
+        NONE -> false
+        BEARER -> {
             val expected = auth.token.takeIf { it.isNotBlank() } ?: return false
             val raw = headerLookup("Authorization") ?: return false
             if (!raw.startsWith("Bearer ", ignoreCase = true)) return false
             constantTimeEquals(raw.substring(7).trim(), expected)
         }
-        AuthType.HEADER -> {
+        HEADER -> {
             val header = auth.headerName.takeIf { it.isNotBlank() } ?: return false
             val expected = auth.token.takeIf { it.isNotBlank() } ?: return false
             val actual = headerLookup(header) ?: return false
             constantTimeEquals(actual.trim(), expected)
         }
-        AuthType.BASIC -> {
+        BASIC -> {
             if (auth.username.isBlank() && auth.password.isBlank()) return false
             val raw = headerLookup("Authorization") ?: return false
             if (!raw.startsWith("Basic ", ignoreCase = true)) return false
             val expected = Base64.getEncoder().encodeToString("${auth.username}:${auth.password}".toByteArray(Charsets.UTF_8))
             constantTimeEquals(raw.substring(6).trim(), expected)
         }
-        AuthType.HMAC_SHA256 -> {
+        HMAC_SHA256 -> {
             val secret = auth.secret.takeIf { it.isNotBlank() } ?: return false
-            val timestamp = headerLookup(HEADER_TIMESTAMP)?.trim()?.toLongOrNull() ?: return false
+            val rawTimestamp = headerLookup(HEADER_TIMESTAMP)?.trim() ?: return false
+            if (!CANONICAL_TIMESTAMP.matches(rawTimestamp)) return false
+            val timestamp = rawTimestamp.toLongOrNull() ?: return false
             val skewMs = maxSkewSeconds.coerceAtLeast(0L) * 1000L
             val diff = nowMillis - timestamp
-            if (diff == Long.MIN_VALUE || kotlin.math.abs(diff) > skewMs) return false
+            if (diff == Long.MIN_VALUE || abs(diff) > skewMs) return false
             val signature = headerLookup(HEADER_SIGNATURE)?.trim() ?: return false
-            val expected = signHmac(secret, timestamp, body)
-            constantTimeEquals(signature.lowercase(), expected)
+            constantTimeEquals(signature.lowercase(), signHmac(secret, timestamp, body))
         }
     }
 
-    private val seenHmacs = java.util.Collections.synchronizedMap(LinkedHashMap<String, Long>())
+    private val CANONICAL_TIMESTAMP = Regex("^(?:0|[1-9][0-9]{0,18})$")
+    private val seenHmacs = Collections.synchronizedMap(LinkedHashMap<String, Long>())
     private const val MAX_SEEN_HMACS = 4096
 
     /**
@@ -198,17 +202,15 @@ object WebhookAuth {
         maxSkewSeconds: Long = 300L,
         nowMillis: Long = System.currentTimeMillis(),
     ): Boolean = when (auth.type) {
-        AuthType.HMAC_SHA256 -> {
+        HMAC_SHA256 -> {
             if (!verify(auth, headerLookup, canonicalRequest(method, target, body), maxSkewSeconds, nowMillis)) return false
-            val ts = headerLookup(HEADER_TIMESTAMP)?.trim().orEmpty()
+            val tsLong = headerLookup(HEADER_TIMESTAMP)?.trim()?.toLongOrNull() ?: return false
             val sig = headerLookup(HEADER_SIGNATURE)?.trim()?.lowercase().orEmpty()
-            val key = "$ts:$sig"
+            val key = "$tsLong:$sig"
             val ttlMs = maxSkewSeconds.coerceAtLeast(1L) * 2000L
             synchronized(seenHmacs) {
                 val iter = seenHmacs.entries.iterator()
-                while (iter.hasNext()) {
-                    if (nowMillis - iter.next().value > ttlMs) iter.remove() else break
-                }
+                while (iter.hasNext()) if (nowMillis - iter.next().value > ttlMs) iter.remove() else break
                 if (seenHmacs.containsKey(key)) return false
                 seenHmacs[key] = nowMillis
                 while (seenHmacs.size > MAX_SEEN_HMACS) seenHmacs.remove(seenHmacs.keys.first())
@@ -249,9 +251,7 @@ class HttpWebhookTransport : WebhookTransport {
         fun parseRetryAfterMillis(header: String?, nowMillis: Long = System.currentTimeMillis()): Long {
             val raw = header?.trim()?.takeIf { it.isNotEmpty() } ?: return 1_000L
             raw.toDoubleOrNull()?.let { seconds ->
-                if (!seconds.isNaN() && !seconds.isInfinite()) {
-                    return (seconds * 1_000.0).toLong().coerceAtLeast(0L)
-                }
+                if (!seconds.isNaN() && !seconds.isInfinite()) return (seconds * 1_000.0).toLong().coerceAtLeast(0L)
             }
             return runCatching {
                 val target = ZonedDateTime.parse(raw, DateTimeFormatter.RFC_1123_DATE_TIME).toInstant().toEpochMilli()
@@ -290,7 +290,7 @@ class WebhookDispatcher(
         if (uri == null) {
             logger.warning(
                 "Outgoing webhook is enabled but webhooks.outgoing.url is invalid " +
-                    "(must be a valid https:// URI with a host, or http:// when allow-insecure-http is true)",
+                    "(must be a valid https:// URI with a host, or http:// when allow-insecure-http is true)"
             )
             return
         }
@@ -321,14 +321,12 @@ class WebhookDispatcher(
             detail = detail,
             total = total,
         )
-        if (queue.trySend(payload).isFailure) {
-            logger.warning("Outgoing webhook queue is full; dropped '$normalized' event")
-        }
+        if (queue.trySend(payload).isFailure) logger.warning("Outgoing webhook queue is full; dropped '$normalized' event")
     }
 
     internal fun serializeBody(payload: WebhookPayload): String = when (config.format) {
-        Format.JSON -> json.encodeToString(WebhookPayload.serializer(), payload)
-        Format.DISCORD -> buildDiscordEmbed(payload)
+        JSON -> json.encodeToString(WebhookPayload.serializer(), payload)
+        DISCORD -> buildDiscordEmbed(payload)
     }
 
     private fun buildDiscordEmbed(payload: WebhookPayload): String {
@@ -380,7 +378,7 @@ class WebhookDispatcher(
                 })
             })
         }
-        return json.encodeToString(kotlinx.serialization.json.JsonObject.serializer(), root)
+        return json.encodeToString(JsonObject.serializer(), root)
     }
 
     private suspend fun sendWithRetry(uri: URI, payload: WebhookPayload) {
@@ -426,7 +424,7 @@ class WebhookDispatcher(
                         delay(fullRetryAfterMs)
                     } else {
                         logger.warning(
-                            "Outgoing webhook rate-limited (HTTP 429, retry-after=${fullRetryAfterMs}ms) for '${payload.event}'; stopping retries for this event",
+                            "Outgoing webhook rate-limited (HTTP 429, retry-after=${fullRetryAfterMs}ms) for '${payload.event}'; stopping retries for this event"
                         )
                         return
                     }
@@ -577,11 +575,11 @@ class IncomingWebhookServer(
                 pool.execute { handleConnection(socket) }
             } catch (_: RejectedExecutionException) {
                 activeSockets.remove(socket)
-                runCatching {
+                try {
                     socket.soTimeout = WRITE_TIMEOUT_MILLIS
                     respond(socket.getOutputStream(), 503, errorJson("Server busy"))
-                }
-                runCatching { socket.close() }
+                } catch (_: Exception) {}
+                try { socket.close() } catch (_: Exception) {}
             }
         }
     }
@@ -589,50 +587,51 @@ class IncomingWebhookServer(
     private fun handleConnection(socket: Socket) {
         try {
             socket.use { conn ->
-            conn.tcpNoDelay = true
-            val out = conn.getOutputStream()
-            val input = BufferedInputStream(conn.getInputStream(), 8192)
-            val deadlineNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(bodyReadTimeoutMillis.coerceAtLeast(100L))
-            try {
-                val requestLine = readLineLimited(input, conn, deadlineNanos, MAX_REQUEST_LINE_BYTES)
-                    ?: return
-                val parts = requestLine.split(' ')
-                if (parts.size != 3 || !parts[2].startsWith("HTTP/1.")) {
-                    return respond(out, 400, errorJson("Malformed HTTP request line"))
-                }
-                val method = parts[0].uppercase()
-                val rawTarget = parts[1].substringBefore('#')
-                val headers = readHeaders(input, conn, deadlineNanos)
-                val target = normalizeTarget(rawTarget)
-                    ?: return respond(out, 400, errorJson("Malformed request target"))
-                val qIdx = target.indexOf('?')
-                val path = if (qIdx >= 0) target.substring(0, qIdx) else target
-                val rawQuery = if (qIdx >= 0) target.substring(qIdx + 1) else null
-
-                when (path) {
-                    "/health" -> {
-                        if (method != "GET") respond(out, 405, errorJson("Method not allowed"))
-                        else respond(out, 200, """{"ok":true,"status":"ok"}""")
+                conn.tcpNoDelay = true
+                val out = conn.getOutputStream()
+                val input = BufferedInputStream(conn.getInputStream(), 8192)
+                val deadlineNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(bodyReadTimeoutMillis.coerceAtLeast(100L))
+                try {
+                    val requestLine = readLineLimited(input, conn, deadlineNanos, MAX_REQUEST_LINE_BYTES) ?: return
+                    val parts = requestLine.split(' ')
+                    if (parts.size != 3 || !parts[2].startsWith("HTTP/1.")) {
+                        return respond(out, 400, errorJson("Malformed HTTP request line"))
                     }
-                    "/refer/profile" -> handleProfile(method, target, rawQuery, headers, out)
-                    "/refer/online" -> handleOnline(method, target, rawQuery, headers, out)
-                    "/refer/leaderboard" -> handleLeaderboard(method, target, rawQuery, headers, out)
-                    "/refer/stats" -> handleStats(method, target, headers, out)
-                    "/refer/action" -> handleAction(method, target, headers, input, conn, deadlineNanos, out)
-                    else -> respond(out, 404, errorJson("Not found"))
+                    val method = parts[0].uppercase()
+                    val rawTarget = parts[1].substringBefore('#')
+                    val headers = readHeaders(input, conn, deadlineNanos)
+                    val target = if (rawTarget.startsWith('/')) rawTarget else runCatching { URI(rawTarget) }.getOrNull()?.let { uri ->
+                        val p = uri.rawPath?.takeIf { it.startsWith('/') } ?: return@let null
+                        uri.rawQuery?.let { "$p?$it" } ?: p
+                    } ?: return respond(out, 400, errorJson("Malformed request target"))
+                    val qIdx = target.indexOf('?')
+                    val path = if (qIdx >= 0) target.substring(0, qIdx) else target
+                    val rawQuery = if (qIdx >= 0) target.substring(qIdx + 1) else null
+
+                    when (path) {
+                        "/health" -> {
+                            if (method != "GET") respond(out, 405, errorJson("Method not allowed"))
+                            else respond(out, 200, """{"ok":true,"status":"ok"}""")
+                        }
+                        "/refer/profile" -> handleProfile(method, target, rawQuery, headers, out)
+                        "/refer/online" -> handleOnline(method, target, rawQuery, headers, out)
+                        "/refer/leaderboard" -> handleLeaderboard(method, target, rawQuery, headers, out)
+                        "/refer/stats" -> handleStats(method, target, headers, out)
+                        "/refer/action" -> handleAction(method, target, headers, input, conn, deadlineNanos, out)
+                        else -> respond(out, 404, errorJson("Not found"))
+                    }
+                } catch (_: SocketTimeoutException) {
+                    try { conn.soTimeout = WRITE_TIMEOUT_MILLIS } catch (_: Exception) {}
+                    respond(out, 408, errorJson("Request body timeout"))
+                } catch (_: PayloadTooLargeException) {
+                    try { conn.soTimeout = WRITE_TIMEOUT_MILLIS } catch (_: Exception) {}
+                    respond(out, 413, errorJson("Payload too large"))
+                } catch (e: BadRequestException) {
+                    try { conn.soTimeout = WRITE_TIMEOUT_MILLIS } catch (_: Exception) {}
+                    respond(out, 400, errorJson(e.message ?: "Bad request"))
+                } catch (_: IOException) {
+                    // Client disconnected mid-request.
                 }
-            } catch (_: SocketTimeoutException) {
-                runCatching { conn.soTimeout = WRITE_TIMEOUT_MILLIS }
-                respond(out, 408, errorJson("Request body timeout"))
-            } catch (_: PayloadTooLargeException) {
-                runCatching { conn.soTimeout = WRITE_TIMEOUT_MILLIS }
-                respond(out, 413, errorJson("Payload too large"))
-            } catch (e: BadRequestException) {
-                runCatching { conn.soTimeout = WRITE_TIMEOUT_MILLIS }
-                respond(out, 400, errorJson(e.message ?: "Bad request"))
-            } catch (_: IOException) {
-                // Client disconnected mid-request.
-            }
             }
         } finally {
             activeSockets.remove(socket)
@@ -709,11 +708,13 @@ class IncomingWebhookServer(
         if (config.auth.type != AuthType.HMAC_SHA256 && !authorize(method, headers, target, "")) {
             return respond(out, 401, errorJson("Unauthorized"))
         }
-        val chunked = isChunked(headers)
+        val hasTransferEncoding = headers.containsKey("transfer-encoding")
+        val chunked = headers["transfer-encoding"].orEmpty().any { h -> h.split(',').any { it.trim().equals("chunked", ignoreCase = true) } }
         val contentLength = parseContentLength(headers)
-        if (contentLength != null && contentLength > MAX_BODY_BYTES) {
-            return respond(out, 413, errorJson("Payload too large"))
+        if (hasTransferEncoding && (contentLength != null || !chunked)) {
+            return respond(out, 400, errorJson("Conflicting or unsupported Transfer-Encoding"))
         }
+        if (contentLength != null && contentLength > MAX_BODY_BYTES) return respond(out, 413, errorJson("Payload too large"))
         if (headers["expect"]?.any { it.equals("100-continue", ignoreCase = true) } == true) {
             out.write("HTTP/1.1 100 Continue\r\n\r\n".toByteArray(Charsets.US_ASCII))
             out.flush()
@@ -738,14 +739,6 @@ class IncomingWebhookServer(
         respond(out, if (result.ok) 200 else 400, json.encodeToString(IncomingActionResponse.serializer(), result))
     }
 
-    private fun normalizeTarget(rawTarget: String): String? {
-        if (rawTarget.startsWith('/')) return rawTarget
-        val uri = runCatching { URI(rawTarget) }.getOrNull() ?: return null
-        val path = uri.rawPath?.takeIf { it.startsWith('/') } ?: return null
-        val query = uri.rawQuery
-        return if (query == null) path else "$path?$query"
-    }
-
     private fun readHeaders(input: InputStream, socket: Socket, deadlineNanos: Long): Map<String, List<String>> {
         val headers = LinkedHashMap<String, MutableList<String>>()
         var totalBytes = 0
@@ -756,9 +749,7 @@ class IncomingWebhookServer(
             if (line.isEmpty()) break
             count++
             totalBytes += line.length + 2
-            if (count > MAX_HEADERS || totalBytes > MAX_HEADER_BYTES) {
-                throw BadRequestException("Request headers too large")
-            }
+            if (count > MAX_HEADERS || totalBytes > MAX_HEADER_BYTES) throw BadRequestException("Request headers too large")
             val colon = line.indexOf(':')
             if (colon <= 0) throw BadRequestException("Malformed header")
             val name = line.substring(0, colon).trim().lowercase()
@@ -767,11 +758,6 @@ class IncomingWebhookServer(
         }
         return headers
     }
-
-    private fun isChunked(headers: Map<String, List<String>>): Boolean =
-        headers["transfer-encoding"].orEmpty().any { header ->
-            header.split(',').any { it.trim().equals("chunked", ignoreCase = true) }
-        }
 
     private fun parseContentLength(headers: Map<String, List<String>>): Long? {
         val values = headers["content-length"] ?: return null
@@ -848,8 +834,7 @@ class IncomingWebhookServer(
     private fun applyRemainingTimeout(socket: Socket, deadlineNanos: Long) {
         val remainingNanos = deadlineNanos - System.nanoTime()
         if (remainingNanos <= 0L) throw SocketTimeoutException("Request deadline exceeded")
-        val remainingMs = ((remainingNanos + 999_999L) / 1_000_000L).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
-        socket.soTimeout = remainingMs
+        socket.soTimeout = ((remainingNanos + 999_999L) / 1_000_000L).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
     }
 
     private fun authorize(method: String, headers: Map<String, List<String>>, target: String, body: String): Boolean =
@@ -866,9 +851,21 @@ class IncomingWebhookServer(
         json.encodeToString(IncomingActionResponse.serializer(), IncomingActionResponse(ok = false, message = message))
 
     private fun respond(out: OutputStream, status: Int, jsonBody: String) {
+        val phrase = when (status) {
+            200 -> "OK"
+            400 -> "Bad Request"
+            401 -> "Unauthorized"
+            404 -> "Not Found"
+            405 -> "Method Not Allowed"
+            408 -> "Request Timeout"
+            413 -> "Payload Too Large"
+            500 -> "Internal Server Error"
+            503 -> "Service Unavailable"
+            else -> "Status"
+        }
         val bytes = jsonBody.toByteArray(Charsets.UTF_8)
         val header = buildString {
-            append("HTTP/1.1 ").append(status).append(' ').append(reasonPhrase(status)).append("\r\n")
+            append("HTTP/1.1 ").append(status).append(' ').append(phrase).append("\r\n")
             append("Content-Type: application/json; charset=utf-8\r\n")
             append("Content-Length: ").append(bytes.size).append("\r\n")
             append("Connection: close\r\n\r\n")
@@ -882,26 +879,13 @@ class IncomingWebhookServer(
         }
     }
 
-    private fun reasonPhrase(status: Int): String = when (status) {
-        200 -> "OK"
-        400 -> "Bad Request"
-        401 -> "Unauthorized"
-        404 -> "Not Found"
-        405 -> "Method Not Allowed"
-        408 -> "Request Timeout"
-        413 -> "Payload Too Large"
-        500 -> "Internal Server Error"
-        503 -> "Service Unavailable"
-        else -> "Status"
-    }
-
     override fun close() {
         running.set(false)
-        runCatching { serverSocket?.close() }
+        try { serverSocket?.close() } catch (_: Exception) {}
         serverSocket = null
         acceptThread?.interrupt()
         acceptThread = null
-        for (socket in activeSockets) runCatching { socket.close() }
+        for (socket in activeSockets) try { socket.close() } catch (_: Exception) {}
         activeSockets.clear()
         executor?.shutdownNow()
         executor = null
@@ -923,11 +907,11 @@ class IncomingWebhookServer(
         private const val DEFAULT_BODY_READ_TIMEOUT_MILLIS = 5_000L
 
         fun hasValidAuth(auth: Auth): Boolean = when (auth.type) {
-            AuthType.NONE -> false
-            AuthType.BEARER -> auth.token.isNotBlank()
-            AuthType.HEADER -> auth.headerName.isNotBlank() && auth.token.isNotBlank()
-            AuthType.BASIC -> auth.username.isNotBlank() || auth.password.isNotBlank()
-            AuthType.HMAC_SHA256 -> auth.secret.isNotBlank()
+            NONE -> false
+            BEARER -> auth.token.isNotBlank()
+            HEADER -> auth.headerName.isNotBlank() && auth.token.isNotBlank()
+            BASIC -> auth.username.isNotBlank() || auth.password.isNotBlank()
+            HMAC_SHA256 -> auth.secret.isNotBlank()
         }
     }
 }

@@ -39,6 +39,7 @@ class ProtocolSigning {
     fun `a copy that was kept is refused once its minute is over`() {
         val frame = Protocol.seal("secret", Joined(player, "audizian.xalitoria.com"), now = 1_000_000)
         assertNotNull(Protocol.open("secret", frame, now = 1_000_000 + 60_000))
+        assertNull(Protocol.open("secret", frame, now = 1_000_000 + 60_000), "replayed frame must be rejected")
         assertNull(Protocol.open("secret", frame, now = 1_000_000 + 60_001))
         assertNull(Protocol.open("secret", frame, now = 1_000_000 - 60_001))
     }

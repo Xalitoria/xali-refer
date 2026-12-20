@@ -5,9 +5,9 @@ import kotlinx.coroutines.future.future
 import mc.xalitoria.refer.paper.ReferRuntime
 import mc.xalitoria.refer.paper.data.db.repository.PlayerRepository
 import mc.xalitoria.refer.paper.data.db.repository.ReferralRepository
-import mc.xalitoria.refer.paper.data.model.OnlineEntry
 import mc.xalitoria.refer.paper.data.model.ReferralInfo
 import mc.xalitoria.refer.paper.data.model.Standing
+import mc.xalitoria.refer.paper.service.BonusOutcome
 import net.xalitoria.refer.OnlineReferral
 import net.xalitoria.refer.ReferralRecord
 import net.xalitoria.refer.ReferralStanding
@@ -25,36 +25,43 @@ class ReferApiImpl(private val runtime: ReferRuntime) : XaliReferApi {
         runtime.service.standingOf(player).toApi()
 
     override fun getStanding(player: UUID): CompletableFuture<ReferralStanding> = runtime.scope.future {
-        val name = PlayerRepository.get(player)?.name.orEmpty()
-        ReferralRepository.standing(player, name).also { runtime.service.cacheStanding(player, it) }.toApi()
+        ReferralRepository.standing(player, PlayerRepository.get(player)?.name.orEmpty())
+            .also { runtime.service.cacheStanding(player, it) }
+            .toApi()
     }
 
     override fun getReferralCached(player: UUID): ReferralRecord? {
         val info = runtime.service.cachedReferralInfo(player) ?: return null
-        val name = runtime.bukkitServer.getPlayer(player)?.name.orEmpty()
-        return info.toApi(name)
+        return info.toApi(runtime.bukkitServer.getPlayer(player)?.name.orEmpty())
     }
 
     override fun getReferral(player: UUID): CompletableFuture<ReferralRecord?> = runtime.scope.future {
         val info = ReferralRepository.info(player) ?: return@future null
-        val name = PlayerRepository.get(player)?.name.orEmpty()
-        info.toApi(name)
+        info.toApi(PlayerRepository.get(player)?.name.orEmpty())
     }
 
     override fun getPosition(player: UUID): Int = runtime.service.positionOf(player, Period.ALL) ?: 0
 
-    override fun getPosition(player: UUID, period: String): Int {
-        val parsed = Period.parse(period) ?: Period.ALL
-        return runtime.service.positionOf(player, parsed) ?: 0
-    }
+    override fun getPosition(player: UUID, period: String): Int =
+        runtime.service.positionOf(player, Period.parse(period) ?: Period.ALL) ?: 0
 
-    override fun getLeaderboard(period: String): List<ReferralStanding> {
-        val parsed = Period.parse(period) ?: Period.ALL
-        return runtime.service.leaderboard(parsed).map { it.standing.toApi() }
-    }
+    override fun getLeaderboard(period: String): List<ReferralStanding> =
+        runtime.service.leaderboard(Period.parse(period) ?: Period.ALL).map { it.standing.toApi() }
 
     override fun getOnlineReferrals(viewer: Player?, includeAll: Boolean): List<OnlineReferral> =
-        runtime.service.onlineReferralsCached(viewer, includeAll).map { it.toApi() }
+        runtime.service.onlineReferralsCached(viewer, includeAll).map {
+            OnlineReferral(
+                playerUuid = it.uuid,
+                playerName = it.name,
+                referrerUuid = it.referral.referrer,
+                referrerName = it.referrerName,
+                playtimeMillis = it.progressMillis,
+                requiredMillis = it.requiredMillis,
+                progressPercent = it.progressPercent,
+                isRedeemed = it.referral.isRedeemed,
+                isRemoved = it.referral.isRemoved,
+            )
+        }
 
     override fun getReferralAddress(playerName: String): String =
         "$playerName.${runtime.config.data.domain}"
@@ -65,8 +72,8 @@ class ReferApiImpl(private val runtime: ReferRuntime) : XaliReferApi {
 
     override fun addBonus(player: UUID, playerName: String, amount: Int): CompletableFuture<Int> = runtime.scope.future {
         when (val res = runtime.service.addBonus(player, playerName, amount, source = "api")) {
-            is mc.xalitoria.refer.paper.service.BonusOutcome.Updated -> res.standing.bonus
-            is mc.xalitoria.refer.paper.service.BonusOutcome.Canceled -> runtime.service.standingOf(player).bonus
+            is BonusOutcome.Updated -> res.standing.bonus
+            is BonusOutcome.Canceled -> runtime.service.standingOf(player).bonus
         }
     }
 
@@ -82,17 +89,5 @@ class ReferApiImpl(private val runtime: ReferRuntime) : XaliReferApi {
         redeemedAt = referral.redeemed?.let(Instant::ofEpochMilli),
         removedAt = referral.removed?.let(Instant::ofEpochMilli),
         removedBy = referral.removedBy,
-    )
-
-    private fun OnlineEntry.toApi() = OnlineReferral(
-        playerUuid = uuid,
-        playerName = name,
-        referrerUuid = referral.referrer,
-        referrerName = referrerName,
-        playtimeMillis = progressMillis,
-        requiredMillis = requiredMillis,
-        progressPercent = progressPercent,
-        isRedeemed = referral.isRedeemed,
-        isRemoved = referral.isRemoved,
     )
 }

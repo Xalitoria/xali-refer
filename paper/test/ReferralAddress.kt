@@ -1,6 +1,7 @@
 import mc.xalitoria.refer.paper.data.model.Ranked
 import mc.xalitoria.refer.paper.data.model.Standing
 import mc.xalitoria.refer.paper.service.ReferralService
+import mc.xalitoria.refer.paper.service.ReferralService.Progress
 import java.util.UUID
 import kotlin.random.Random
 import kotlin.test.Test
@@ -39,7 +40,7 @@ class ReferralAddress {
 
     @Test
     fun `a raffle gives a ticket per referral`() {
-        assertNull(ReferralService.draw(emptyList()))
+        assertNull(ReferralService.draw([]))
         assertNull(ReferralService.draw(ranked(0, 0)))
         val entries = ranked(3, 1)
         val wins = IntArray(2)
@@ -52,32 +53,32 @@ class ReferralAddress {
     @Test
     fun `placeholders report 0 percent without a referral, 100 when complete, cap playtime at requirement, and format referrer address`() {
         val twoHours = 7_200_000L
-        assertEquals("", ReferralService.Progress.Unknown.percent(twoHours))
-        assertNull(ReferralService.Progress.Unknown.seconds(twoHours))
-        assertEquals("", ReferralService.Progress.Unknown.referrerAddress("rosaic.net"))
+        assertEquals("", Progress.Unknown.percent(twoHours))
+        assertNull(Progress.Unknown.seconds(twoHours))
+        assertEquals("", Progress.Unknown.referrerAddress("xalitoria.com"))
 
-        assertEquals("0", ReferralService.Progress.None.percent(twoHours))
-        assertEquals(0L, ReferralService.Progress.None.seconds(twoHours))
-        assertNull(ReferralService.Progress.None.referrerName())
-        assertEquals("", ReferralService.Progress.None.referrerAddress("rosaic.net"))
+        assertEquals("0", Progress.None.percent(twoHours))
+        assertEquals(0L, Progress.None.seconds(twoHours))
+        assertNull(Progress.None.referrerName())
+        assertEquals("", Progress.None.referrerAddress("xalitoria.com"))
 
-        val open = ReferralService.Progress.Open(3_600_000L, "Alice")
+        val open = Progress.Open(3_600_000L, "Alice")
         assertEquals("50", open.percent(twoHours))
         assertEquals(3600L, open.seconds(twoHours))
         assertEquals("Alice", open.referrerName())
-        assertEquals("Alice.rosaic.net", open.referrerAddress("rosaic.net"))
+        assertEquals("Alice.xalitoria.com", open.referrerAddress("xalitoria.com"))
 
-        val openOver = ReferralService.Progress.Open(7_313_000L, "Alice")
+        val openOver = Progress.Open(7_313_000L, "Alice")
         assertEquals("100", openOver.percent(twoHours))
         assertEquals(7200L, openOver.seconds(twoHours))
 
-        val done = ReferralService.Progress.Done(7_200_000L, "Alice")
+        val done = Progress.Done(7_200_000L, "Alice")
         assertEquals("100", done.percent(twoHours))
         assertEquals(7200L, done.seconds(twoHours))
         assertEquals("Alice", done.referrerName())
-        assertEquals("Alice.rosaic.net", done.referrerAddress("rosaic.net"))
+        assertEquals("Alice.xalitoria.com", done.referrerAddress("xalitoria.com"))
 
-        val doneOver = ReferralService.Progress.Done(7_313_000L, "Alice")
+        val doneOver = Progress.Done(7_313_000L, "Alice")
         assertEquals("100", doneOver.percent(twoHours))
         assertEquals(7200L, doneOver.seconds(twoHours))
     }

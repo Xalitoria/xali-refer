@@ -4,9 +4,9 @@ import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 // because Velocity may run on an older JVM than Paper.
 dependencies {
     // The signed message's envelope. Both jars bundle this module, and each downloads the library when it loads.
-    compileOnly(libs.xalicraft.link)
+    compileOnly(libs.xali.util.link)
 
-    testImplementation(libs.xalicraft.link)
+    testImplementation(libs.xali.util.link)
 }
 
 java {

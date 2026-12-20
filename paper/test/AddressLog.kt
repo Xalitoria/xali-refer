@@ -42,7 +42,7 @@ class AddressLog {
         }
     }
 
-    private fun run(block: suspend () -> Unit) = runBlocking { block() }
+    private fun run(block: suspend () -> Unit) = runBlocking<Unit> { block() }
 
     @Test
     fun `addresses are logged as literals in lower case, without a zone`() {
@@ -51,6 +51,10 @@ class AddressLog {
         assertEquals("0:0:0:0:0:0:0:1", IpRepository.normalize(" ::1 "))
         assertEquals("1.2.3.4", IpRepository.normalize("::ffff:1.2.3.4"))
         assertNull(IpRepository.normalize("1:2:3"))
+        assertNull(IpRepository.normalize("999.999.999.999"))
+        assertNull(IpRepository.normalize("1.2.3.4.5"))
+        assertNull(IpRepository.normalize("10.0.0"))
+        assertNull(IpRepository.normalize("example.com"))
         assertNull(IpRepository.normalize("not an address"))
         assertNull(IpRepository.normalize(""))
         assertNull(IpRepository.normalize(null as InetAddress?))
@@ -117,11 +121,21 @@ class AddressLog {
     }
 
     @Test
+    fun `alts chunks lookups across more than 500 addresses`() = run {
+        for (i in 1..550) IpRepository.record(alice, "Alice", "10.${i / 256}.${i % 256}.1", now = i.toLong())
+        val shared = "10.${550 / 256}.${550 % 256}.1"
+        IpRepository.record(bob, "Bob", shared, now = 999L)
+
+        val alts = IpRepository.alts(alice)
+        assertEquals(1, alts.size)
+        assertEquals("Bob", alts[0].name)
+        assertEquals(listOf(shared), alts[0].addresses)
+    }
+
+    @Test
     fun `removing a player removes their log`() = run {
         IpRepository.record(alice, "Alice", "10.0.0.1")
-        DatabaseManager.dbTransaction {
-            PlayerTable.deleteWhere { PlayerTable.uuid eq alice.toKotlinUuid() }
-        }
+        DatabaseManager.dbTransaction { PlayerTable.deleteWhere { PlayerTable.uuid eq alice.toKotlinUuid() } }
         assertEquals(0, IpRepository.countByAddress("10.0.0.1"))
     }
 }

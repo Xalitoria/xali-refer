@@ -1,30 +1,39 @@
 package mc.xalitoria.refer.paper.command
 
-import com.xalitoria.util.message.PageMeta
 import com.mojang.brigadier.Command
 import com.mojang.brigadier.arguments.IntegerArgumentType
 import com.mojang.brigadier.arguments.StringArgumentType
+import com.mojang.brigadier.builder.ArgumentBuilder
 import com.mojang.brigadier.builder.LiteralArgumentBuilder
 import com.mojang.brigadier.builder.RequiredArgumentBuilder
 import com.mojang.brigadier.context.CommandContext
-import com.xalitoria.util.bukkit.suggestMatching
-import com.xalitoria.util.message.Pager
+import com.xalitoria.util.paper.suggestMatching
+import com.xalitoria.util.strings.PageMeta
+import com.xalitoria.util.strings.Pager
 import com.xalitoria.util.message.fail
 import com.xalitoria.util.message.pass
 import com.xalitoria.util.message.send
 import com.xalitoria.util.time.Period
 import io.papermc.paper.command.brigadier.CommandSourceStack
-import io.papermc.paper.command.brigadier.Commands
+import io.papermc.paper.command.brigadier.Commands.argument
+import io.papermc.paper.command.brigadier.Commands.literal
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import mc.xalitoria.refer.paper.ReferRuntime
 import mc.xalitoria.refer.paper.XaliRefer.Companion.debug
-import mc.xalitoria.refer.paper.data.config.MessageConfig
+import mc.xalitoria.refer.paper.data.config.MessageConfig.Info
+import mc.xalitoria.refer.paper.data.config.MessageConfig.Log
+import mc.xalitoria.refer.paper.data.config.MessageConfig.Online
+import mc.xalitoria.refer.paper.data.config.MessageConfig.Pending
+import mc.xalitoria.refer.paper.data.config.MessageConfig.ReferList
+import mc.xalitoria.refer.paper.data.config.MessageConfig.Stats
+import mc.xalitoria.refer.paper.data.config.MessageConfig.Top
 import mc.xalitoria.refer.paper.data.constants.Permissions
 import mc.xalitoria.refer.paper.data.db.repository.IpRepository
 import mc.xalitoria.refer.paper.data.db.repository.PlayerRepository
 import mc.xalitoria.refer.paper.data.db.repository.ReferralRepository
-import mc.xalitoria.refer.paper.data.model.OnlineEntry
 import mc.xalitoria.refer.paper.data.model.Profile
 import mc.xalitoria.refer.paper.data.model.Referral
 import mc.xalitoria.refer.paper.external.ShippedMenus
@@ -46,7 +55,7 @@ import java.time.format.DateTimeFormatter
  */
 class ReferCommand(private val runtime: ReferRuntime) {
     val label = "xalirefer"
-    val aliases = listOf("refer", "xrefer", "referral", "xreferral", "ref", "xref", "xalireferral")
+    val aliases = ["refer", "xrefer", "referral", "xreferral", "ref", "xref", "xalireferral"]
     val description = "Referrals: share your address, see how your referrals are doing"
 
     private companion object {
@@ -57,158 +66,207 @@ class ReferCommand(private val runtime: ReferRuntime) {
     private val service get() = runtime.service
     private val filler get() = service.filler()
 
-    fun builder(): LiteralArgumentBuilder<CommandSourceStack> = Commands.literal(label)
+    private fun <T : ArgumentBuilder<CommandSourceStack, T>> T.executor(
+        block: CommandContext<CommandSourceStack>.(CommandSender) -> Unit,
+    ): T = executes { context ->
+        val sender = context.source.sender
+        try {
+            context.block(sender)
+        } catch (e: Exception) {
+            runtime.log.fail("Failed to run a command of ${sender.name}", e)
+            sender fail msg.commands.unexpectedError
+        }
+        Command.SINGLE_SUCCESS
+    }
+
+    fun builder(): LiteralArgumentBuilder<CommandSourceStack> = literal(label)
         .requires { it.sender.hasPermission(Permissions.USE) }
-        .executes { run(it) { sender -> root(sender) } }
-        .then(Commands.literal("help").executes { run(it) { sender -> sendLine(sender, msg.help.render(filler, label, sender.hasPermission(Permissions.ADMIN))) } })
-        .then(Commands.literal("ip").executes { run(it) { sender -> withSelf(sender) { player -> sendLine(sender, msg.info.addressCopy(filler, address(player.name), player.name, label, "$label ip")) } } })
-        .then(Commands.literal("menu")
-            .executes { run(it) { sender -> openMenu(sender, top = false) } }
-            .then(Commands.literal("top").executes { run(it) { sender -> openMenu(sender, top = true) } })
+        .executor { sender ->
+            if (sender is Player && runtime.config.data.menu.enabled && runtime.config.data.menu.openOnRoot) {
+                if (runtime.menu?.openMain(sender) == true) return@executor
+            }
+            self(sender)
+        }
+        .then(literal("help").executor { sendLine(it, msg.help.render(filler, label, it.hasPermission(Permissions.ADMIN))) })
+        .then(literal("ip").executor { sender ->
+            withSelf(sender) { player -> sendLine(sender, msg.info.addressCopy(filler, address(player.name), player.name, label, "$label ip")) }
+        })
+        .then(literal("menu")
+            .executor { openMenu(it, top = false) }
+            .then(literal("top").executor { openMenu(it, top = true) })
         )
-        .then(Commands.literal("info")
-            .executes { run(it) { sender -> self(sender) } }
-            .then(playerArgument().executes { run(it) { sender -> info(sender, it.getArgument("player", String::class.java)) } })
+        .then(literal("info")
+            .executor { self(it) }
+            .then(playerArgument().executor { info(it, getArgument("player", String::class.java)) })
         )
-        .then(Commands.literal("top")
-            .executes { run(it) { sender -> top(sender, Period.ALL, 1) } }
-            .then(page().executes { run(it) { sender -> top(sender, Period.ALL, it.getArgument("page", Int::class.java)) } })
+        .then(literal("top")
+            .executor { top(it, Period.ALL, 1) }
+            .then(page().executor { top(it, Period.ALL, getArgument("page", Int::class.java)) })
             .then(periodArgument()
-                .executes { run(it) { sender -> top(sender, periodOf(it), 1) } }
-                .then(page().executes { run(it) { sender -> top(sender, periodOf(it), it.getArgument("page", Int::class.java)) } })
+                .executor { top(it, periodOf(this), 1) }
+                .then(page().executor { top(it, periodOf(this), getArgument("page", Int::class.java)) })
             )
         )
-        .then(Commands.literal("list")
-            .executes { run(it) { sender -> withSelf(sender) { player -> list(sender, profile(player), 1) } } }
-            .then(page().executes { run(it) { sender -> withSelf(sender) { player -> list(sender, profile(player), it.getArgument("page", Int::class.java)) } } })
+        .then(literal("list")
+            .executor { sender -> withSelf(sender) { list(sender, it, 1) } }
+            .then(page().executor { sender -> withSelf(sender) { list(sender, it, getArgument("page", Int::class.java)) } })
         )
         .then(admin())
 
-    private fun admin(): LiteralArgumentBuilder<CommandSourceStack> = Commands.literal("admin")
+    private fun admin(): LiteralArgumentBuilder<CommandSourceStack> = literal("admin")
         .requires { it.sender.hasPermission(Permissions.ADMIN) }
-        .executes { run(it) { sender -> sendLine(sender, msg.help.render(filler, label, true)) } }
-        .then(online())
-        .then(Commands.literal("pending")
-            .executes { run(it) { sender -> pending(sender, 1) } }
-            .then(page().executes { run(it) { sender -> pending(sender, it.getArgument("page", Int::class.java)) } })
-        )
-        .then(Commands.literal("stats").executes { run(it) { sender -> stats(sender) } })
-        .then(Commands.literal("give")
-            .then(playerArgument()
-                .executes { run(it) { sender -> bonus(sender, it.getArgument("player", String::class.java), 1) } }
-                .then(Commands.argument("amount", IntegerArgumentType.integer(1))
-                    .executes { run(it) { sender -> bonus(sender, it.getArgument("player", String::class.java), it.getArgument("amount", Int::class.java)) } })
+        .executor { sendLine(it, msg.help.render(filler, label, true)) }
+        .then(literal("online")
+            .executor { adminOnline(it, includeAll = false, referrerName = null, page = 1) }
+            .then(page().executor { adminOnline(it, includeAll = false, referrerName = null, page = getArgument("page", Int::class.java)) })
+            .then(literal("all")
+                .executor { adminOnline(it, includeAll = true, referrerName = null, page = 1) }
+                .then(page().executor { adminOnline(it, includeAll = true, referrerName = null, page = getArgument("page", Int::class.java)) })
+            )
+            .then(literal("by")
+                .then(referrerArgument()
+                    .executor { adminOnline(it, includeAll = true, referrerName = getArgument("referrer", String::class.java), page = 1) }
+                    .then(page().executor {
+                        adminOnline(it, includeAll = true, referrerName = getArgument("referrer", String::class.java), page = getArgument("page", Int::class.java))
+                    })
+                )
             )
         )
-        .then(Commands.literal("take")
+        .then(literal("pending")
+            .executor { pending(it, 1) }
+            .then(page().executor { pending(it, getArgument("page", Int::class.java)) })
+        )
+        .then(literal("stats").executor { stats(it) })
+        .then(literal("give")
             .then(playerArgument()
-                .executes { run(it) { sender -> bonus(sender, it.getArgument("player", String::class.java), -1) } }
-                .then(Commands.argument("amount", IntegerArgumentType.integer(1))
-                    .executes { run(it) { sender -> bonus(sender, it.getArgument("player", String::class.java), -it.getArgument("amount", Int::class.java)) } })
+                .executor { bonus(it, getArgument("player", String::class.java), 1) }
+                .then(argument("amount", IntegerArgumentType.integer(1))
+                    .executor { bonus(it, getArgument("player", String::class.java), getArgument("amount", Int::class.java)) })
             )
         )
-        .then(Commands.literal("setbonus")
+        .then(literal("take")
             .then(playerArgument()
-                .then(Commands.argument("amount", IntegerArgumentType.integer())
-                    .executes { run(it) { sender -> setBonus(sender, it.getArgument("player", String::class.java), it.getArgument("amount", Int::class.java)) } })
+                .executor { bonus(it, getArgument("player", String::class.java), -1) }
+                .then(argument("amount", IntegerArgumentType.integer(1))
+                    .executor { bonus(it, getArgument("player", String::class.java), -getArgument("amount", Int::class.java)) })
             )
         )
-        .then(Commands.literal("set")
+        .then(literal("setbonus")
+            .then(playerArgument()
+                .then(argument("amount", IntegerArgumentType.integer())
+                    .executor { sender ->
+                        val name = getArgument("player", String::class.java)
+                        val amount = getArgument("amount", Int::class.java)
+                        async(sender) {
+                            val profile = find(sender, name) ?: return@async
+                            when (val outcome = service.setBonus(profile.uuid, profile.name, amount, source = "admin")) {
+                                is BonusOutcome.Updated -> {
+                                    debug("{0} set the bonus of {1} to {2}", sender.name, profile.name, amount)
+                                    sender pass msg.admin.bonusSet(filler, profile.name, outcome.standing.bonus, outcome.standing.total)
+                                }
+                                is BonusOutcome.Canceled -> outcome.reason.takeIf { it.isNotBlank() }?.let { sender fail it }
+                            }
+                        }
+                    }
+                )
+            )
+        )
+        .then(literal("set")
             .then(playerArgument()
                 .then(referrerArgument()
-                    .executes { run(it) { sender -> setReferrer(sender, it.getArgument("player", String::class.java), it.getArgument("referrer", String::class.java)) } })
+                    .executor {
+                        setReferrer(it, getArgument("player", String::class.java), getArgument("referrer", String::class.java))
+                    }
+                )
             )
         )
-        .then(Commands.literal("redeem")
-            .then(playerArgument().executes { run(it) { sender -> redeem(sender, it.getArgument("player", String::class.java)) } })
+        .then(literal("redeem")
+            .then(playerArgument().executor { redeem(it, getArgument("player", String::class.java)) })
         )
-        .then(Commands.literal("reset")
-            .then(playerArgument().executes { run(it) { sender -> reset(sender, it.getArgument("player", String::class.java)) } })
+        .then(literal("reset")
+            .then(playerArgument().executor { sender ->
+                val name = getArgument("player", String::class.java)
+                async(sender) {
+                    val profile = find(sender, name) ?: return@async
+                    val f = filler
+                    when (val outcome = service.reset(profile.uuid, profile.name, by = sender.name)) {
+                        ResetOutcome.Reset -> sender pass msg.admin.resetDone(f, profile.name)
+                        ResetOutcome.NotFound -> sender fail msg.admin.resetNone(f, profile.name)
+                        is ResetOutcome.Canceled -> outcome.reason.takeIf { it.isNotBlank() }?.let { sender fail it }
+                    }
+                }
+            })
         )
-        .then(Commands.literal("list")
+        .then(literal("list")
             .then(playerArgument()
-                .executes { run(it) { sender -> adminList(sender, it.getArgument("player", String::class.java), 1) } }
-                .then(page().executes { run(it) { sender -> adminList(sender, it.getArgument("player", String::class.java), it.getArgument("page", Int::class.java)) } })
+                .executor { adminList(it, getArgument("player", String::class.java), 1) }
+                .then(page().executor { adminList(it, getArgument("player", String::class.java), getArgument("page", Int::class.java)) })
             )
         )
         .then(log())
-        .then(Commands.literal("raffle")
-            .executes { run(it) { sender -> raffle(sender, Period.ALL) } }
-            .then(periodArgument().executes { run(it) { sender ->
-                val raw = it.getArgument("period", String::class.java)
-                val parsed = Period.parse(raw)
-                if (parsed == null) sender fail msg.commands.unknownPeriod(filler, raw)
-                else raffle(sender, parsed)
-            } })
+        .then(literal("raffle")
+            .executor { raffle(it, Period.ALL) }
+            .then(periodArgument().executor { sender ->
+                val raw = getArgument("period", String::class.java)
+                val parsed = Period.parse(raw) ?: return@executor sender fail msg.commands.unknownPeriod(filler, raw)
+                raffle(sender, parsed)
+            })
         )
-        .then(menus())
-        .then(Commands.literal("reload").executes { run(it) { sender -> reload(sender) } })
-        .then(Commands.literal("debug").executes {
-            run(it) { sender ->
-                val on = runtime.toggleDebug()
-                sender send msg.commands.debug.get(on)
+        .then(literal("menus")
+            .then(literal("reset")
+                .executor { resetMenus(it, null) }
+                .then(argument("menu", StringArgumentType.word())
+                    .suggests { _, builder -> builder.suggestMatching(ShippedMenus.NAMES) }
+                    .executor { resetMenus(it, getArgument("menu", String::class.java)) }
+                )
+            )
+        )
+        .then(literal("reload").executor { sender ->
+            try {
+                runtime.reload()
+                sender pass msg.commands.reload
+            } catch (e: Exception) {
+                runtime.log.fail("Failed to reload the configuration", e)
+                sender fail msg.commands.reloadFailed(filler, e.message ?: e.javaClass.simpleName)
             }
         })
+        .then(literal("debug").executor { it send msg.commands.debug.get(runtime.toggleDebug()) })
 
-    private fun online(): LiteralArgumentBuilder<CommandSourceStack> = Commands.literal("online")
-        .executes { run(it) { sender -> adminOnline(sender, includeAll = false, referrerName = null, page = 1) } }
-        .then(page().executes { run(it) { sender -> adminOnline(sender, includeAll = false, referrerName = null, page = it.getArgument("page", Int::class.java)) } })
-        .then(Commands.literal("all")
-            .executes { run(it) { sender -> adminOnline(sender, includeAll = true, referrerName = null, page = 1) } }
-            .then(page().executes { run(it) { sender -> adminOnline(sender, includeAll = true, referrerName = null, page = it.getArgument("page", Int::class.java)) } })
-        )
-        .then(Commands.literal("by")
-            .then(referrerArgument()
-                .executes { run(it) { sender -> adminOnline(sender, includeAll = true, referrerName = it.getArgument("referrer", String::class.java), page = 1) } }
-                .then(page().executes { run(it) { sender -> adminOnline(sender, includeAll = true, referrerName = it.getArgument("referrer", String::class.java), page = it.getArgument("page", Int::class.java)) } })
-            )
-        )
-
-    private fun menus(): LiteralArgumentBuilder<CommandSourceStack> = Commands.literal("menus")
-        .then(Commands.literal("reset")
-            .executes { run(it) { sender -> resetMenus(sender, null) } }
-            .then(Commands.argument("menu", StringArgumentType.word())
-                .suggests { _, builder -> builder.suggestMatching(ShippedMenus.NAMES) }
-                .executes { run(it) { sender -> resetMenus(sender, it.getArgument("menu", String::class.java)) } }
-            )
-        )
-
-    private fun log(): LiteralArgumentBuilder<CommandSourceStack> = Commands.literal("log")
+    private fun log(): LiteralArgumentBuilder<CommandSourceStack> = literal("log")
         .requires { it.sender.hasPermission(Permissions.LOG) }
-        .executes { run(it) { sender -> sendLine(sender, msg.help.render(filler, label, true)) } }
-        .then(Commands.literal("player")
+        .executor { sendLine(it, msg.help.render(filler, label, true)) }
+        .then(literal("player")
             .then(playerArgument()
-                .executes { run(it) { sender -> logPlayer(sender, it.getArgument("player", String::class.java), 1) } }
-                .then(page().executes { run(it) { sender -> logPlayer(sender, it.getArgument("player", String::class.java), it.getArgument("page", Int::class.java)) } })
+                .executor { logPlayer(it, getArgument("player", String::class.java), 1) }
+                .then(page().executor { logPlayer(it, getArgument("player", String::class.java), getArgument("page", Int::class.java)) })
             )
         )
-        .then(Commands.literal("alts")
+        .then(literal("alts")
             .then(playerArgument()
-                .executes { run(it) { sender -> logAlts(sender, it.getArgument("player", String::class.java), 1) } }
-                .then(page().executes { run(it) { sender -> logAlts(sender, it.getArgument("player", String::class.java), it.getArgument("page", Int::class.java)) } })
+                .executor { logAlts(it, getArgument("player", String::class.java), 1) }
+                .then(page().executor { logAlts(it, getArgument("player", String::class.java), getArgument("page", Int::class.java)) })
             )
         )
-        .then(Commands.literal("remove")
+        .then(literal("remove")
             .requires { it.sender.hasPermission(Permissions.REVIEW) }
-            .then(playerArgument().executes { run(it) { sender -> review(sender, it.getArgument("player", String::class.java), remove = true) } })
+            .then(playerArgument().executor { review(it, getArgument("player", String::class.java), remove = true) })
         )
-        .then(Commands.literal("restore")
+        .then(literal("restore")
             .requires { it.sender.hasPermission(Permissions.REVIEW) }
-            .then(playerArgument().executes { run(it) { sender -> review(sender, it.getArgument("player", String::class.java), remove = false) } })
+            .then(playerArgument().executor { review(it, getArgument("player", String::class.java), remove = false) })
         )
-        .then(Commands.literal("ip")
-            .then(Commands.argument("address", StringArgumentType.greedyString())
+        .then(literal("ip")
+            .then(argument("address", StringArgumentType.greedyString())
                 .suggests { ctx, builder ->
-                    val addresses = visiblePlayers(ctx.source.sender).mapNotNull { service.addressOf(it) }.distinct()
-                    builder.suggestMatching(addresses)
+                    builder.suggestMatching(visiblePlayers(ctx.source.sender).mapNotNull { service.addressOf(it) }.distinct())
                 }
-                .executes { run(it) { sender ->
-                    val raw = it.getArgument("address", String::class.java).trim()
+                .executor { sender ->
+                    val raw = getArgument("address", String::class.java).trim()
                     val parts = raw.split(Regex("\\s+"))
                     val parsedPage = if (parts.size >= 2) parts.last().toIntOrNull()?.takeIf { p -> p >= 1 } else null
                     val addr = (if (parsedPage != null) parts.dropLast(1).joinToString(" ") else raw).trim('"')
                     logAddress(sender, addr, parsedPage ?: 1)
-                } }
+                }
             )
         )
 
@@ -218,38 +276,19 @@ class ReferCommand(private val runtime: ReferRuntime) {
         runtime.bukkitServer.onlinePlayers.filter { runtime.vanish.canSee(viewer, it) }
 
     private fun playerArgument(name: String = "player"): RequiredArgumentBuilder<CommandSourceStack, String> =
-        Commands.argument(name, StringArgumentType.word()).suggests { ctx, builder ->
+        argument(name, StringArgumentType.word()).suggests { ctx, builder ->
             builder.suggestMatching(visiblePlayers(ctx.source.sender).map { it.name })
         }
 
     private fun referrerArgument(): RequiredArgumentBuilder<CommandSourceStack, String> = playerArgument("referrer")
 
     private fun periodArgument(): RequiredArgumentBuilder<CommandSourceStack, String> =
-        Commands.argument("period", StringArgumentType.word()).suggests { _, builder ->
+        argument("period", StringArgumentType.word()).suggests { _, builder ->
             builder.suggestMatching(Period.entries.map { it.key })
         }
 
     private fun page(): RequiredArgumentBuilder<CommandSourceStack, Int> =
-        Commands.argument("page", IntegerArgumentType.integer(1))
-
-    /** Runs [block] for the sender of [context], and tells them if it goes wrong; Brigadier is told it went well either way. */
-    private fun run(context: CommandContext<CommandSourceStack>, block: (CommandSender) -> Unit): Int {
-        val sender = context.source.sender
-        try {
-            block(sender)
-        } catch (e: Exception) {
-            runtime.log.fail("Failed to run a command of ${sender.name}", e)
-            sender fail msg.commands.unexpectedError
-        }
-        return Command.SINGLE_SUCCESS
-    }
-
-    private fun root(sender: CommandSender) {
-        if (sender is Player && runtime.config.data.menu.enabled && runtime.config.data.menu.openOnRoot) {
-            if (runtime.menu?.openMain(sender) == true) return
-        }
-        self(sender)
-    }
+        argument("page", IntegerArgumentType.integer(1))
 
     private fun openMenu(sender: CommandSender, top: Boolean) = withSelf(sender) { player ->
         val hook = runtime.menu
@@ -264,8 +303,6 @@ class ReferCommand(private val runtime: ReferRuntime) {
     private fun withSelf(sender: CommandSender, block: (Player) -> Unit) {
         if (sender is Player) block(sender) else sender fail msg.commands.playerOnly
     }
-
-    private fun profile(player: Player) = service.profileOf(player)
 
     private fun address(name: String) = "$name.${runtime.config.data.domain}"
 
@@ -305,19 +342,17 @@ class ReferCommand(private val runtime: ReferRuntime) {
         var requiredText = ""
         var percent = 0
         if (ownReferral != null && !ownReferral.isSelf && !ownReferral.isRemoved) {
-            val requiredSecs = runtime.config.data.playtime.requirement().inWholeSeconds
-            requiredText = service.words(requiredSecs)
+            requiredText = service.words(runtime.config.data.playtime.requirement().inWholeSeconds)
             if (ownReferral.isRedeemed) {
                 percent = 100
                 doneText = requiredText
             } else {
                 val millis = service.progress(ownReferral)
-                val requiredMs = service.required.coerceAtLeast(1L)
-                percent = ((millis * 100) / requiredMs).toInt().coerceIn(0, 100)
+                percent = ((millis * 100) / service.required.coerceAtLeast(1L)).toInt().coerceIn(0, 100)
                 doneText = service.words(millis / 1000)
             }
         }
-        val values = MessageConfig.Info.Values(
+        val values = Info.Values(
             player = profile.name,
             address = address(profile.name),
             total = standing.total,
@@ -338,13 +373,11 @@ class ReferCommand(private val runtime: ReferRuntime) {
         if (position != null) sendLine(sender, msg.info.position(f, values))
         if (pending > 0) sendLine(sender, msg.info.pendingCount(f, values))
 
-        if (sender is Player && sender.uniqueId == profile.uuid) {
-            when {
-                ownReferral == null || ownReferral.isSelf -> sendLine(sender, msg.info.noReferral(f, values))
-                ownReferral.isRemoved -> sendLine(sender, msg.info.referralRemoved(f, values))
-                ownReferral.isRedeemed -> sendLine(sender, msg.info.referralDone(f, values))
-                else -> sendLine(sender, msg.info.progress(f, values))
-            }
+        if (sender is Player && sender.uniqueId == profile.uuid) when {
+            ownReferral == null || ownReferral.isSelf -> sendLine(sender, msg.info.noReferral(f, values))
+            ownReferral.isRemoved -> sendLine(sender, msg.info.referralRemoved(f, values))
+            ownReferral.isRedeemed -> sendLine(sender, msg.info.referralDone(f, values))
+            else -> sendLine(sender, msg.info.progress(f, values))
         }
         sendLine(sender, msg.info.footer(f, values))
     }
@@ -357,14 +390,12 @@ class ReferCommand(private val runtime: ReferRuntime) {
         val pager = Pager(runtime.config.data.leaderboard.perPage, page, *board.toTypedArray())
         val shown = page.coerceIn(1, pager.totalPages)
         val f = filler
-        val meta = PageMeta.of(pager, shown)
-        val command = "$label top ${period.key}"
-        val context = MessageConfig.Top.Context(
-            page = meta,
+        val context = Top.Context(
+            page = PageMeta.of(pager, shown),
             period = msg.periods.of(period),
             periodKey = period.key,
             label = label,
-            command = command,
+            command = "$label top ${period.key}",
         )
         sendLine(sender, msg.top.header(f, context))
         if (board.isEmpty()) sendLine(sender, msg.top.empty(f, context))
@@ -379,8 +410,8 @@ class ReferCommand(private val runtime: ReferRuntime) {
         sendLine(sender, msg.top.footer(f, context))
     }
 
-    private fun list(sender: CommandSender, profile: Profile, page: Int) = async(sender) {
-        sendList(sender, profile, page, admin = false)
+    private fun list(sender: CommandSender, player: Player, page: Int) = async(sender) {
+        sendList(sender, service.profileOf(player), page, admin = false)
     }
 
     private suspend fun sendList(sender: CommandSender, profile: Profile, page: Int, admin: Boolean) {
@@ -391,15 +422,19 @@ class ReferCommand(private val runtime: ReferRuntime) {
         val required = runtime.config.data.playtime.requirement().inWholeSeconds
         val f = filler
         val command = if (admin) "$label admin list ${profile.name}" else "$label list"
-        val context = MessageConfig.ReferList.Context(profile.name, meta, label, command)
+        val context = ReferList.Context(profile.name, meta, label, command)
         sendLine(sender, msg.list.header(f, context))
         if (count == 0L) sendLine(sender, msg.list.empty(f, context))
         for (entry in ReferralRepository.byReferrer(profile.uuid, meta.offset, perPage)) {
             val referral = entry.referral
-            val status = if (referral.isRemoved) msg.list.removed else if (referral.isRedeemed) msg.list.done else {
-                val millis = service.progress(referral)
-                val percent = ((millis * 100) / requiredMs).toInt().coerceIn(0, 100)
-                msg.list.progress(f, service.words(millis / 1000), service.words(required), percent)
+            val status = when {
+                referral.isRemoved -> msg.list.removed
+                referral.isRedeemed -> msg.list.done
+                else -> {
+                    val millis = service.progress(referral)
+                    val percent = ((millis * 100) / requiredMs).toInt().coerceIn(0, 100)
+                    msg.list.progress(f, service.words(millis / 1000), service.words(required), percent)
+                }
             }
             sendLine(sender, msg.list.entry(f, entry.referredName, status, context))
         }
@@ -414,13 +449,12 @@ class ReferCommand(private val runtime: ReferRuntime) {
         val pager = Pager(runtime.config.data.leaderboard.perPage, page, *entries.toTypedArray())
         val shown = page.coerceIn(1, pager.totalPages)
         val f = filler
-        val meta = PageMeta.of(pager, shown)
         val command = when {
             filterProfile != null -> "$label admin online by ${filterProfile.name}"
             includeAll -> "$label admin online all"
             else -> "$label admin online"
         }
-        val context = MessageConfig.Online.Context(meta, label, command, filterProfile?.name.orEmpty())
+        val context = Online.Context(PageMeta.of(pager, shown), label, command, filterProfile?.name.orEmpty())
         val header = when {
             filterProfile != null -> msg.online.byHeader(f, context)
             includeAll -> msg.online.allHeader(f, context)
@@ -431,28 +465,24 @@ class ReferCommand(private val runtime: ReferRuntime) {
             sendLine(sender, msg.online.empty(f, context))
         } else {
             val requiredSec = runtime.config.data.playtime.requirement().inWholeSeconds
-            for (entry in pager.getPage(shown)) {
-                sendLine(sender, formatOnlineEntry(entry, requiredSec, context))
-            }
-        }
-        sendLine(sender, msg.online.footer(f, context))
-    }
-
-    private fun formatOnlineEntry(entry: OnlineEntry, requiredSec: Long, context: MessageConfig.Online.Context): String {
-        val f = filler
-        return when {
-            entry.referral.isRemoved -> msg.online.entryRemoved(f, entry.name, entry.referrerName, context)
-            entry.referral.isRedeemed -> msg.online.entryDone(f, entry.name, entry.referrerName, context)
-            else -> msg.online.entryOpen(
-                f,
-                entry.name,
-                entry.referrerName,
-                service.words(entry.progressMillis / 1000),
-                service.words(requiredSec),
-                entry.progressPercent,
-                context,
+            for (entry in pager.getPage(shown)) sendLine(
+                sender,
+                when {
+                    entry.referral.isRemoved -> msg.online.entryRemoved(f, entry.name, entry.referrerName, context)
+                    entry.referral.isRedeemed -> msg.online.entryDone(f, entry.name, entry.referrerName, context)
+                    else -> msg.online.entryOpen(
+                        f,
+                        entry.name,
+                        entry.referrerName,
+                        service.words(entry.progressMillis / 1000),
+                        service.words(requiredSec),
+                        entry.progressPercent,
+                        context,
+                    )
+                },
             )
         }
+        sendLine(sender, msg.online.footer(f, context))
     }
 
     private fun pending(sender: CommandSender, page: Int) = async(sender) {
@@ -460,7 +490,7 @@ class ReferCommand(private val runtime: ReferRuntime) {
         val total = ReferralRepository.countPending()
         val meta = PageMeta.of(total, page, perPage)
         val f = filler
-        val context = MessageConfig.Pending.Context(meta, label, "$label admin pending")
+        val context = Pending.Context(meta, label, "$label admin pending")
         sendLine(sender, msg.pending.header(f, context))
         if (total == 0L) {
             sendLine(sender, msg.pending.empty(f, context))
@@ -490,15 +520,14 @@ class ReferCommand(private val runtime: ReferRuntime) {
     private fun stats(sender: CommandSender) = async(sender) {
         val summary = ReferralRepository.stats()
         val allOnline = service.onlineReferrals(sender, includeAll = true)
-        val activeOnline = allOnline.count { it.referral.isOpen }
         val f = filler
-        val values = MessageConfig.Stats.Values(
+        val values = Stats.Values(
             players = summary.players,
             total = summary.totalReferrals,
             completed = summary.completed,
             pending = summary.pending,
             removed = summary.removed,
-            activeOnline = activeOnline,
+            activeOnline = allOnline.count { it.referral.isOpen },
             totalOnline = allOnline.size,
             bonus = summary.totalBonus,
             label = label,
@@ -528,17 +557,6 @@ class ReferCommand(private val runtime: ReferRuntime) {
                 } else {
                     msg.admin.taken(f, profile.name, -amount, outcome.standing.bonus, outcome.standing.total)
                 }
-            }
-            is BonusOutcome.Canceled -> outcome.reason.takeIf { it.isNotBlank() }?.let { sender fail it }
-        }
-    }
-
-    private fun setBonus(sender: CommandSender, name: String, amount: Int) = async(sender) {
-        val profile = find(sender, name) ?: return@async
-        when (val outcome = service.setBonus(profile.uuid, profile.name, amount, source = "admin")) {
-            is BonusOutcome.Updated -> {
-                debug("{0} set the bonus of {1} to {2}", sender.name, profile.name, amount)
-                sender pass msg.admin.bonusSet(filler, profile.name, outcome.standing.bonus, outcome.standing.total)
             }
             is BonusOutcome.Canceled -> outcome.reason.takeIf { it.isNotBlank() }?.let { sender fail it }
         }
@@ -575,49 +593,36 @@ class ReferCommand(private val runtime: ReferRuntime) {
         }
     }
 
-    private fun reset(sender: CommandSender, name: String) = async(sender) {
-        val profile = find(sender, name) ?: return@async
-        val f = filler
-        when (val outcome = service.reset(profile.uuid, profile.name, by = sender.name)) {
-            ResetOutcome.Reset -> sender pass msg.admin.resetDone(f, profile.name)
-            ResetOutcome.NotFound -> sender fail msg.admin.resetNone(f, profile.name)
-            is ResetOutcome.Canceled -> outcome.reason.takeIf { it.isNotBlank() }?.let { sender fail it }
-        }
-    }
-
     internal fun resetMenus(sender: CommandSender, menuName: String?) {
-        if (!sender.hasPermission(Permissions.ADMIN)) {
-            sender fail msg.commands.noPermission
-            return
-        }
-        val hook = runtime.menu
-        if (hook == null || !runtime.config.data.menu.enabled) {
-            sender fail msg.admin.menusUnavailable
-            return
-        }
+        if (!sender.hasPermission(Permissions.ADMIN)) return sender fail msg.commands.noPermission
+        val hook = runtime.menu?.takeIf { runtime.config.data.menu.enabled }
+            ?: return sender fail msg.admin.menusUnavailable
         val f = filler
         val normalized = menuName?.trim()?.lowercase()?.let(ShippedMenus::current)
         if (normalized != null && normalized !in ShippedMenus.NAMES) {
-            sender fail msg.admin.menusUnknown(f, menuName.orEmpty(), ShippedMenus.NAMES.joinToString(", "))
-            return
+            return sender fail msg.admin.menusUnknown(f, menuName.orEmpty(), ShippedMenus.NAMES.joinToString())
         }
-        val written = hook.resetMenus(normalized)
-        runtime.runOwned(sender) { hook.registerMenus() }
-        if (written.isEmpty()) sender pass msg.admin.menusUpToDate
-        else sender pass msg.admin.menusReset(f, written.joinToString(", "))
+        async(sender) {
+            val written = withContext(Dispatchers.IO) { hook.resetMenus(normalized) }
+            runtime.runGlobal {
+                hook.registerMenus()
+                runtime.runOwned(sender) {
+                    if (written.isEmpty()) sender pass msg.admin.menusUpToDate
+                    else sender pass msg.admin.menusReset(f, written.joinToString())
+                }
+            }
+        }
     }
 
     // --- The address log -------------------------------------------------------------------------------------
 
-
     private fun logPlayer(sender: CommandSender, name: String, page: Int) = async(sender) {
         val profile = find(sender, name) ?: return@async
         val perPage = runtime.config.data.leaderboard.perPage
-        val total = IpRepository.countByPlayer(profile.uuid)
-        val meta = PageMeta.of(total, page, perPage)
+        val meta = PageMeta.of(IpRepository.countByPlayer(profile.uuid), page, perPage)
         val sightings = IpRepository.byPlayer(profile.uuid, meta.offset, perPage)
         val f = filler
-        val context = MessageConfig.Log.Context(meta, label, "$label admin log player ${profile.name}", player = profile.name)
+        val context = Log.Context(meta, label, "$label admin log player ${profile.name}", player = profile.name)
         sendLine(sender, msg.log.playerHeader(f, context))
         sendLine(sender, msg.log.referral(f, status(ReferralRepository.get(profile.uuid)), context))
         if (sightings.isEmpty()) sendLine(sender, msg.log.empty(f, context))
@@ -628,16 +633,11 @@ class ReferCommand(private val runtime: ReferRuntime) {
 
     private fun logAddress(sender: CommandSender, text: String, page: Int) = async(sender) {
         val f = filler
-        val address = IpRepository.normalize(text)
-        if (address == null) {
-            sender fail msg.log.badAddress(f, text)
-            return@async
-        }
+        val address = IpRepository.normalize(text) ?: return@async sender fail msg.log.badAddress(f, text)
         val perPage = runtime.config.data.leaderboard.perPage
-        val total = IpRepository.countByAddress(address)
-        val meta = PageMeta.of(total, page, perPage)
+        val meta = PageMeta.of(IpRepository.countByAddress(address), page, perPage)
         val accounts = IpRepository.byAddress(address, meta.offset, perPage)
-        val context = MessageConfig.Log.Context(meta, label, "$label admin log ip $address", address = address)
+        val context = Log.Context(meta, label, "$label admin log ip $address", address = address)
         sendLine(sender, msg.log.ipHeader(f, context))
         if (accounts.isEmpty()) sendLine(sender, msg.log.empty(f, context))
         accounts.forEach { sendLine(sender, msg.log.accountEntry(f, it.name, time(it.lastSeen), status(it.referral), context)) }
@@ -650,12 +650,11 @@ class ReferCommand(private val runtime: ReferRuntime) {
         val pager = Pager(runtime.config.data.leaderboard.perPage, page, *alts.toTypedArray())
         val shown = page.coerceIn(1, pager.totalPages)
         val f = filler
-        val meta = PageMeta.of(pager, shown)
-        val context = MessageConfig.Log.Context(meta, label, "$label admin log alts ${profile.name}", player = profile.name)
+        val context = Log.Context(PageMeta.of(pager, shown), label, "$label admin log alts ${profile.name}", player = profile.name)
         sendLine(sender, msg.log.altsHeader(f, context))
         if (alts.isEmpty()) sendLine(sender, msg.log.empty(f, context))
         pager.getPage(shown).forEach {
-            sendLine(sender, msg.log.altEntry(f, it.name, time(it.lastSeen), status(it.referral), it.addresses.joinToString(", "), context))
+            sendLine(sender, msg.log.altEntry(f, it.name, time(it.lastSeen), status(it.referral), it.addresses.joinToString(), context))
         }
         sendLine(sender, msg.log.footer(f, context))
     }
@@ -683,20 +682,16 @@ class ReferCommand(private val runtime: ReferRuntime) {
 
     private fun status(referral: Referral?): String {
         val f = filler
-        return progress(referral) +
-            if (referral?.removed != null) msg.log.statusRemoved(f, referral.removedBy ?: "?", time(referral.removed)) else ""
-    }
-
-    private fun progress(referral: Referral?): String {
-        val f = filler
-        return when {
+        val progress = when {
             referral == null -> msg.log.statusNone
             referral.redeemed != null -> msg.log.statusDone(f, time(referral.redeemed), service.words(referral.playtimeMillis / 1000))
-            else -> {
-                val millis = service.progress(referral)
-                msg.log.statusOpen(f, service.words(millis / 1000), service.words(runtime.config.data.playtime.requirement().inWholeSeconds))
-            }
+            else -> msg.log.statusOpen(
+                f,
+                service.words(service.progress(referral) / 1000),
+                service.words(runtime.config.data.playtime.requirement().inWholeSeconds),
+            )
         }
+        return progress + if (referral?.removed != null) msg.log.statusRemoved(f, referral.removedBy ?: "?", time(referral.removed)) else ""
     }
 
     private fun time(millis: Long): String = TIME.format(Instant.ofEpochMilli(millis))
@@ -706,21 +701,11 @@ class ReferCommand(private val runtime: ReferRuntime) {
         when (val outcome = service.drawRaffle(period)) {
             RaffleOutcome.RefreshFailed -> sender fail msg.commands.unexpectedError
             RaffleOutcome.NoEligible -> sender fail msg.admin.noWinner
-            is RaffleOutcome.Winner -> if (period == Period.ALL) {
-                sender pass msg.admin.raffle(f, outcome.profile.name)
+            is RaffleOutcome.Winner -> sender pass if (period == Period.ALL) {
+                msg.admin.raffle(f, outcome.profile.name)
             } else {
-                sender pass msg.admin.rafflePeriod(f, msg.periods.of(period), outcome.profile.name)
+                msg.admin.rafflePeriod(f, msg.periods.of(period), outcome.profile.name)
             }
-        }
-    }
-
-    private fun reload(sender: CommandSender) {
-        try {
-            runtime.reload()
-            sender pass msg.commands.reload
-        } catch (e: Exception) {
-            runtime.log.fail("Failed to reload the configuration", e)
-            sender fail msg.commands.reloadFailed(filler, e.message ?: e.javaClass.simpleName)
         }
     }
 }

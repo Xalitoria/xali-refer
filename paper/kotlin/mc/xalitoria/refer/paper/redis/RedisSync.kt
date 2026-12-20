@@ -33,7 +33,7 @@ data class RedisReferEvent(
 }
 
 /**
- * Optional Redis pub/sub + newest-save-wins locale sync built on `com.xalitoria:redis` (`RedisLink` & `VersionedHash`).
+ * Optional Redis pub/sub + newest-save-wins locale sync built on `com.xalitoria.util:redis` (`RedisLink` & `VersionedHash`).
  *
  * - Publishes cross-server cache invalidations, leaderboard refreshes, and instant completion notifications so a
  *   referrer online on another server is notified immediately without waiting until reconnect.
@@ -50,19 +50,29 @@ class RedisSync(
     private val localeHash = VersionedHash("${config.prefix}:messages", "${config.prefix}:messages:changed")
     private val json = Json { ignoreUnknownKeys = true }
 
-    private val link = RedisLink(
+    private val link: RedisLink = RedisLink(
         config = config,
-        channels = listOf(eventsChannel, localeHash.channel),
+        channels = [eventsChannel, localeHash.channel],
         log = log,
         threadName = "xalirefer-redis",
         whenDown = "referrals continue using the database and local cache until Redis is back",
         listener = object : RedisLink.Listener {
-            override fun connected() = pullAllLocales()
+            override fun connected() {
+                val client = link.commands ?: return
+                runCatching {
+                    for ((key, value) in localeHash.readAll(client)) if (value != null) onLocale(key, value)
+                }.onFailure { log.warn("Failed to read shared locales from Redis", it) }
+            }
 
             override fun message(channel: String, message: String) {
                 when (channel) {
                     eventsChannel -> handleEvent(message)
-                    localeHash.channel -> pullLocale(message)
+                    localeHash.channel -> {
+                        val client = link.commands ?: return
+                        runCatching {
+                            localeHash.read(client, message)?.value?.let { onLocale(message, it) }
+                        }.onFailure { log.warn("Failed to pull locale '$message' from Redis", it) }
+                    }
                 }
             }
         },
@@ -117,24 +127,6 @@ class RedisSync(
             .getOrNull() ?: return
         if (event.origin == origin) return
         onEvent(event)
-    }
-
-    private fun pullAllLocales() {
-        val client = link.commands ?: return
-        runCatching {
-            for (entry in localeHash.readAll(client)) {
-                val yaml = entry.value ?: continue
-                onLocale(entry.key, yaml)
-            }
-        }.onFailure { log.warn("Failed to read shared locales from Redis", it) }
-    }
-
-    private fun pullLocale(language: String) {
-        val client = link.commands ?: return
-        runCatching {
-            val yaml = localeHash.read(client, language)?.value ?: return
-            onLocale(language, yaml)
-        }.onFailure { log.warn("Failed to pull locale '$language' from Redis", it) }
     }
 
     override fun close() {

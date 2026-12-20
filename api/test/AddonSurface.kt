@@ -28,7 +28,7 @@ class AddonSurface {
     }
 
     @Test
-    fun noKotlinTypeInAnySignature() {
+    fun `no Kotlin type in any signature`() {
         assertTrue(classes.size >= 11, "expected API, model, and event classes to be discovered")
         val found = buildList {
             for (type in classes) {
@@ -53,12 +53,12 @@ class AddonSurface {
     }
 
     @Test
-    fun noDefaultImplementationsOfInterfaceMethods() {
+    fun `no default implementations of interface methods`() {
         assertEquals(emptyList(), classes.filter { it.name.endsWith("\$DefaultImpls") }.map { it.name })
     }
 
     @Test
-    fun everyConcreteEventExposesStaticHandlerListAndGetPlayerForConditionalEvents() {
+    fun `every concrete event exposes static handler list and get player for ConditionalEvents`() {
         val events = classes.filter {
             ReferEvent::class.java.isAssignableFrom(it) && !Modifier.isAbstract(it.modifiers) && !it.name.contains('$')
         }

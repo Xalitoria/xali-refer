@@ -1,23 +1,29 @@
 package mc.xalitoria.refer.paper
 
-import com.xalitoria.util.bukkit.coroutineScope
-import com.xalitoria.util.bukkit.forwardingSecret
-import com.xalitoria.util.bukkit.register
-import com.xalitoria.util.bukkit.runConsoleCommand
-import com.xalitoria.util.bukkit.runOwned
 import com.xalitoria.util.config.YamlFile
 import com.xalitoria.util.message.fail
-import com.xalitoria.util.message.formatArgs
+import com.xalitoria.util.paper.coroutineScope
+import com.xalitoria.util.paper.forwardingSecret
+import com.xalitoria.util.paper.register
+import com.xalitoria.util.paper.runConsoleCommand
+import com.xalitoria.util.paper.runOwned
+import com.xalitoria.util.paper.runTask
 import com.xalitoria.util.redis.RedisLog
 import com.xalitoria.util.serial.toUuidOrNull
+import com.xalitoria.util.strings.formatArgs
 import com.xalitoria.util.time.Period
 import io.papermc.paper.plugin.lifecycle.event.types.LifecycleEvents
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -56,8 +62,10 @@ import org.bukkit.command.CommandSender
 import org.bukkit.event.Event
 import org.bukkit.permissions.Permission
 import org.bukkit.permissions.PermissionDefault
+import org.bukkit.plugin.Plugin
 import org.bukkit.plugin.ServicePriority
 import org.bukkit.plugin.java.JavaPlugin
+import java.nio.file.Files
 import java.util.logging.Logger
 import kotlin.io.path.exists
 import kotlin.io.path.readText
@@ -67,9 +75,11 @@ class XaliRefer : JavaPlugin(), ReferRuntime {
     override val bukkitServer: Server get() = server
     override val log: Logger get() = logger
 
+    @Volatile
     override lateinit var config: YamlFile<MainConfig>
         private set
 
+    @Volatile
     override lateinit var messageConfig: YamlFile<MessageConfig>
         private set
 
@@ -155,7 +165,7 @@ class XaliRefer : JavaPlugin(), ReferRuntime {
                 logger.info("Velocity forwarding found: referral addresses are read from the proxy plugin")
             } else logger.warning(
                 "proxy.enabled is on, but Velocity forwarding is not set up in config/paper-global.yml, so no referral address will " +
-                    "arrive. Behind Velocity, turn on modern forwarding; without a proxy, set proxy.enabled to false.",
+                    "arrive. Behind Velocity, turn on modern forwarding; without a proxy, set proxy.enabled to false."
             )
         }
 
@@ -163,9 +173,7 @@ class XaliRefer : JavaPlugin(), ReferRuntime {
         setupRedis()
         setupWebhooks()
 
-        if (pm.isPluginEnabled("PlaceholderAPI")) {
-            expansion = ReferExpansion(this).also { it.register() }
-        }
+        if (pm.isPluginEnabled("PlaceholderAPI")) expansion = ReferExpansion(this).also { it.register() }
         ConditionalEventsHook.detect(this)
 
         val command = ReferCommand(this)
@@ -184,9 +192,9 @@ class XaliRefer : JavaPlugin(), ReferRuntime {
         if (::scope.isInitialized) {
             scope.cancel("XaliRefer is disabling")
             // Let any in-flight NonCancellable referral completions finish before closing DB, Redis, and webhooks.
-            kotlinx.coroutines.runBlocking {
-                kotlinx.coroutines.withTimeoutOrNull(5_000L) {
-                    scope.coroutineContext[kotlinx.coroutines.Job]?.cancelAndJoin()
+            runBlocking {
+                withTimeoutOrNull(5_000L) {
+                    scope.coroutineContext[Job]?.cancelAndJoin()
                 }
             }
         }
@@ -210,16 +218,20 @@ class XaliRefer : JavaPlugin(), ReferRuntime {
         setupMenu()
         if (previous.redis != newConfig.data.redis) setupRedis() else publishActiveLocale()
         if (previous.webhooks != newConfig.data.webhooks) setupWebhooks()
-        scope.launch { runCatching { service.refreshBoard() } }
+        scope.launch { try { service.refreshBoard() } catch (e: CancellationException) { throw e } catch (_: Exception) {} }
         debug("Reloaded")
     }
 
     override fun runConsoleCommand(command: String) {
-        (this as org.bukkit.plugin.Plugin).runConsoleCommand(command)
+        (this as Plugin).runConsoleCommand(command)
     }
 
     override fun runOwned(sender: CommandSender, block: () -> Unit) {
         sender.runOwned(this, block)
+    }
+
+    override fun runGlobal(block: () -> Unit) {
+        runTask { block() }
     }
 
     override fun callEvent(event: Event) {
@@ -227,9 +239,7 @@ class XaliRefer : JavaPlugin(), ReferRuntime {
     }
 
     private fun registerPermission(name: String, default: PermissionDefault) {
-        if (server.pluginManager.getPermission(name) == null) {
-            server.pluginManager.addPermission(Permission(name, default))
-        }
+        if (server.pluginManager.getPermission(name) == null) server.pluginManager.addPermission(Permission(name, default))
     }
 
     private fun setupMenu() {
@@ -245,10 +255,9 @@ class XaliRefer : JavaPlugin(), ReferRuntime {
         val hook = menu ?: MenuHook(this).also { menu = it }
         if (cfg.writeMenus) {
             val written = hook.writeMenus()
-            if (written.isNotEmpty()) logger.info("Wrote default referral menus into ${hook.menuFolder}: ${written.joinToString(", ")}")
+            if (written.isNotEmpty()) logger.info("Wrote default referral menus into ${hook.menuFolder}: ${written.joinToString()}")
         }
-        val ns = hook.registerMenus()
-        debug("Registered XaliMenu folder under namespace '{0}'", ns)
+        debug("Registered XaliMenu folder under namespace '{0}'", hook.registerMenus())
     }
 
     private fun setupRedis() {
@@ -296,11 +305,11 @@ class XaliRefer : JavaPlugin(), ReferRuntime {
         val lang = config.data.language
         val langPath = dataPath.resolve("language", "$lang.yml")
         if (!langPath.exists()) return
-        scope.launch(kotlinx.coroutines.Dispatchers.IO) {
-            runCatching {
-                val age = (System.currentTimeMillis() - java.nio.file.Files.getLastModifiedTime(langPath).toMillis()).coerceAtLeast(0L)
+        scope.launch(Dispatchers.IO) {
+            try {
+                val age = (System.currentTimeMillis() - Files.getLastModifiedTime(langPath).toMillis()).coerceAtLeast(0L)
                 sync.publishLocale(lang, langPath.readText(Charsets.UTF_8), age)
-            }
+            } catch (_: Exception) {}
         }
     }
 
@@ -311,12 +320,9 @@ class XaliRefer : JavaPlugin(), ReferRuntime {
         incomingWebhooks = null
 
         val cfg = config.data.webhooks
-        if (cfg.outgoing.enabled) {
-            webhooks = WebhookDispatcher(cfg.outgoing, scope, logger).also { it.start() }
-        }
+        if (cfg.outgoing.enabled) webhooks = WebhookDispatcher(cfg.outgoing, scope, logger).also { it.start() }
         if (cfg.incoming.enabled) {
-            val handler = createWebhookHandler()
-            incomingWebhooks = IncomingWebhookServer(cfg.incoming, handler, logger).also { server ->
+            incomingWebhooks = IncomingWebhookServer(cfg.incoming, createWebhookHandler(), logger).also { server ->
                 runCatching { server.start() }.onFailure { logger.fail("Failed to start incoming webhook server", it) }
             }
         }
@@ -326,13 +332,12 @@ class XaliRefer : JavaPlugin(), ReferRuntime {
         private val json = Json { encodeDefaults = true }
 
         override suspend fun profile(player: String): String? {
-            val uuid = player.toUuidOrNull()
-            val prof = (if (uuid != null) PlayerRepository.get(uuid) else PlayerRepository.byName(player)) ?: return null
+            val prof = (player.toUuidOrNull()?.let { PlayerRepository.get(it) } ?: PlayerRepository.byName(player)) ?: return null
             val standing = ReferralRepository.standing(prof.uuid, prof.name)
             val info = ReferralRepository.info(prof.uuid)
             val pending = ReferralRepository.pendingCount(prof.uuid)
             val pos = service.positionOf(prof.uuid)
-            val root = buildJsonObject {
+            return json.encodeToString(JsonObject.serializer(), buildJsonObject {
                 put("uuid", prof.uuid.toString())
                 put("name", prof.name)
                 put("address", "${prof.name}.${config.data.domain}")
@@ -341,68 +346,59 @@ class XaliRefer : JavaPlugin(), ReferRuntime {
                 put("bonus", standing.bonus)
                 put("pending", pending)
                 if (pos != null) put("position", pos)
-                if (info != null && !info.referral.isSelf) {
-                    putJsonObject("referral") {
-                        put("referrerUuid", info.referral.referrer.toString())
-                        put("referrerName", info.referrerName)
-                        put("playtimeMillis", service.progress(info.referral))
-                        put("requiredMillis", service.required)
-                        put("redeemed", info.referral.isRedeemed)
-                        put("removed", info.referral.isRemoved)
-                    }
+                if (info != null && !info.referral.isSelf) putJsonObject("referral") {
+                    put("referrerUuid", info.referral.referrer.toString())
+                    put("referrerName", info.referrerName)
+                    put("playtimeMillis", service.progress(info.referral))
+                    put("requiredMillis", service.required)
+                    put("redeemed", info.referral.isRedeemed)
+                    put("removed", info.referral.isRemoved)
                 }
-            }
-            return json.encodeToString(kotlinx.serialization.json.JsonObject.serializer(), root)
+            })
         }
 
         override suspend fun online(includeAll: Boolean): String {
             val entries = service.onlineReferrals(viewer = null, includeAll = includeAll, includeVanished = true)
-            val root = buildJsonObject {
+            return json.encodeToString(JsonObject.serializer(), buildJsonObject {
                 put("count", entries.size)
                 put("players", buildJsonArray {
-                    for (entry in entries) {
-                        add(buildJsonObject {
-                            put("uuid", entry.uuid.toString())
-                            put("name", entry.name)
-                            put("referrerUuid", entry.referral.referrer.toString())
-                            put("referrerName", entry.referrerName)
-                            put("playtimeMillis", entry.progressMillis)
-                            put("requiredMillis", entry.requiredMillis)
-                            put("progressPercent", entry.progressPercent)
-                            put("redeemed", entry.referral.isRedeemed)
-                            put("removed", entry.referral.isRemoved)
-                        })
-                    }
+                    for (entry in entries) add(buildJsonObject {
+                        put("uuid", entry.uuid.toString())
+                        put("name", entry.name)
+                        put("referrerUuid", entry.referral.referrer.toString())
+                        put("referrerName", entry.referrerName)
+                        put("playtimeMillis", entry.progressMillis)
+                        put("requiredMillis", entry.requiredMillis)
+                        put("progressPercent", entry.progressPercent)
+                        put("redeemed", entry.referral.isRedeemed)
+                        put("removed", entry.referral.isRemoved)
+                    })
                 })
-            }
-            return json.encodeToString(kotlinx.serialization.json.JsonObject.serializer(), root)
+            })
         }
 
         override suspend fun leaderboard(period: String, limit: Int): String {
             val parsed = Period.parse(period) ?: Period.ALL
             val entries = service.leaderboard(parsed).take(limit)
-            val root = buildJsonObject {
+            return json.encodeToString(JsonObject.serializer(), buildJsonObject {
                 put("period", parsed.key)
                 put("entries", buildJsonArray {
-                    for (ranked in entries) {
-                        add(buildJsonObject {
-                            put("position", ranked.position)
-                            put("uuid", ranked.standing.uuid.toString())
-                            put("name", ranked.standing.name)
-                            put("total", ranked.standing.total)
-                            put("referrals", ranked.standing.referrals)
-                            put("bonus", ranked.standing.bonus)
-                        })
-                    }
+                    for (ranked in entries) add(buildJsonObject {
+                        put("position", ranked.position)
+                        put("uuid", ranked.standing.uuid.toString())
+                        put("name", ranked.standing.name)
+                        put("total", ranked.standing.total)
+                        put("referrals", ranked.standing.referrals)
+                        put("bonus", ranked.standing.bonus)
+                    })
                 })
-            }
-            return json.encodeToString(kotlinx.serialization.json.JsonObject.serializer(), root)
+            })
         }
 
         override suspend fun stats(): String {
             val s = ReferralRepository.stats()
             val online = service.onlineReferrals(viewer = null, includeAll = true, includeVanished = true)
-            val root = buildJsonObject {
+            return json.encodeToString(JsonObject.serializer(), buildJsonObject {
                 put("players", s.players)
                 put("totalReferrals", s.totalReferrals)
                 put("completed", s.completed)
@@ -411,8 +407,7 @@ class XaliRefer : JavaPlugin(), ReferRuntime {
                 put("totalBonus", s.totalBonus)
                 put("onlineActive", online.count { it.referral.isOpen })
                 put("onlineTotalReferred", online.size)
-            }
-            return json.encodeToString(kotlinx.serialization.json.JsonObject.serializer(), root)
+            })
         }
 
         override suspend fun action(request: IncomingActionRequest): IncomingActionResponse {
@@ -433,18 +428,14 @@ class XaliRefer : JavaPlugin(), ReferRuntime {
                         is BonusOutcome.Canceled -> IncomingActionResponse(false, res.reason.ifBlank { "Canceled by event listener" })
                     }
                 }
-                "set_bonus" -> {
-                    when (val res = service.setBonus(target.uuid, target.name, request.amount, source = "webhook")) {
-                        is BonusOutcome.Updated -> IncomingActionResponse(true, "Bonus set to ${res.standing.bonus}")
-                        is BonusOutcome.Canceled -> IncomingActionResponse(false, res.reason.ifBlank { "Canceled by event listener" })
-                    }
+                "set_bonus" -> when (val res = service.setBonus(target.uuid, target.name, request.amount, source = "webhook")) {
+                    is BonusOutcome.Updated -> IncomingActionResponse(true, "Bonus set to ${res.standing.bonus}")
+                    is BonusOutcome.Canceled -> IncomingActionResponse(false, res.reason.ifBlank { "Canceled by event listener" })
                 }
-                "redeem" -> {
-                    when (val res = service.completeWithOutcome(target.uuid, source = "webhook")) {
-                        CompleteOutcome.Completed -> IncomingActionResponse(true, "Completed referral of ${target.name}")
-                        CompleteOutcome.NotApplicable -> IncomingActionResponse(false, "No open referral to complete for ${target.name}")
-                        is CompleteOutcome.Canceled -> IncomingActionResponse(false, res.reason.ifBlank { "Canceled by event listener" })
-                    }
+                "redeem" -> when (val res = service.completeWithOutcome(target.uuid, source = "webhook")) {
+                    CompleteOutcome.Completed -> IncomingActionResponse(true, "Completed referral of ${target.name}")
+                    CompleteOutcome.NotApplicable -> IncomingActionResponse(false, "No open referral to complete for ${target.name}")
+                    is CompleteOutcome.Canceled -> IncomingActionResponse(false, res.reason.ifBlank { "Canceled by event listener" })
                 }
                 "set_referrer" -> {
                     val referrer = resolve(request.referrer) ?: return IncomingActionResponse(false, "Referrer '${request.referrer}' not found")
@@ -458,44 +449,36 @@ class XaliRefer : JavaPlugin(), ReferRuntime {
                         is SetOutcome.Canceled -> IncomingActionResponse(false, res.reason.ifBlank { "Canceled by event listener" })
                     }
                 }
-                "remove" -> {
-                    when (val res = service.removeWithOutcome(target.uuid, request.by.ifBlank { "webhook" })) {
-                        ReviewOutcome.Applied -> IncomingActionResponse(true, "Removed referral of ${target.name}")
-                        ReviewOutcome.NotApplicable -> IncomingActionResponse(false, "No active referral to remove for ${target.name}")
-                        is ReviewOutcome.Canceled -> IncomingActionResponse(false, res.reason.ifBlank { "Canceled by event listener" })
-                    }
+                "remove" -> when (val res = service.removeWithOutcome(target.uuid, request.by.ifBlank { "webhook" })) {
+                    ReviewOutcome.Applied -> IncomingActionResponse(true, "Removed referral of ${target.name}")
+                    ReviewOutcome.NotApplicable -> IncomingActionResponse(false, "No active referral to remove for ${target.name}")
+                    is ReviewOutcome.Canceled -> IncomingActionResponse(false, res.reason.ifBlank { "Canceled by event listener" })
                 }
-                "restore" -> {
-                    when (val res = service.restoreWithOutcome(target.uuid)) {
-                        ReviewOutcome.Applied -> IncomingActionResponse(true, "Restored referral of ${target.name}")
-                        ReviewOutcome.NotApplicable -> IncomingActionResponse(false, "No removed referral to restore for ${target.name}")
-                        is ReviewOutcome.Canceled -> IncomingActionResponse(false, res.reason.ifBlank { "Canceled by event listener" })
-                    }
+                "restore" -> when (val res = service.restoreWithOutcome(target.uuid)) {
+                    ReviewOutcome.Applied -> IncomingActionResponse(true, "Restored referral of ${target.name}")
+                    ReviewOutcome.NotApplicable -> IncomingActionResponse(false, "No removed referral to restore for ${target.name}")
+                    is ReviewOutcome.Canceled -> IncomingActionResponse(false, res.reason.ifBlank { "Canceled by event listener" })
                 }
-                "reset" -> {
-                    when (val res = service.reset(target.uuid, target.name, by = request.by.ifBlank { "webhook" })) {
-                        ResetOutcome.Reset -> IncomingActionResponse(true, "Reset referral record of ${target.name}")
-                        ResetOutcome.NotFound -> IncomingActionResponse(false, "No referral record for ${target.name}")
-                        is ResetOutcome.Canceled -> IncomingActionResponse(false, res.reason.ifBlank { "Canceled by event listener" })
-                    }
+                "reset" -> when (val res = service.reset(target.uuid, target.name, by = request.by.ifBlank { "webhook" })) {
+                    ResetOutcome.Reset -> IncomingActionResponse(true, "Reset referral record of ${target.name}")
+                    ResetOutcome.NotFound -> IncomingActionResponse(false, "No referral record for ${target.name}")
+                    is ResetOutcome.Canceled -> IncomingActionResponse(false, res.reason.ifBlank { "Canceled by event listener" })
                 }
                 else -> IncomingActionResponse(false, "Unknown action '${request.action}'")
             }
         }
     }
 
-    private fun loadConfig(): YamlFile<MainConfig> {
-        val file = YamlFile(dataPath.resolve("config.yml"), MainConfig.serializer(), ::MainConfig, MainConfig.YAML)
-        file.load()
-        file.data.validate()
-        return file
-    }
+    private fun loadConfig(): YamlFile<MainConfig> =
+        YamlFile(dataPath.resolve("config.yml"), MainConfig.serializer(), ::MainConfig, MainConfig.YAML).apply {
+            load()
+            data.validate()
+        }
 
-    private fun loadMessages(config: MainConfig): YamlFile<MessageConfig> {
-        val file = YamlFile(dataPath.resolve("language", config.language + ".yml"), MessageConfig.serializer(), ::MessageConfig, MainConfig.YAML)
-        file.load()
-        return file
-    }
+    private fun loadMessages(config: MainConfig): YamlFile<MessageConfig> =
+        YamlFile(dataPath.resolve("language", "${config.language}.yml"), MessageConfig.serializer(), ::MessageConfig, MainConfig.YAML).apply {
+            load()
+        }
 
     private fun applyDebug() {
         debugOn = config.data.debug

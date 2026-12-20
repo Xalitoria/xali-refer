@@ -7,6 +7,7 @@ import mc.xalitoria.refer.paper.XaliRefer
 import org.bukkit.event.EventHandler
 import org.bukkit.event.Listener
 import org.bukkit.event.player.AsyncPlayerPreLoginEvent
+import org.bukkit.event.player.AsyncPlayerPreLoginEvent.Result
 import org.bukkit.event.player.PlayerJoinEvent
 import org.bukkit.event.player.PlayerQuitEvent
 import java.util.UUID
@@ -23,7 +24,7 @@ class PlayerListener(private val plugin: XaliRefer) : Listener {
 
     @EventHandler
     fun onPreLogin(event: AsyncPlayerPreLoginEvent) {
-        if (plugin.config.data.proxy.enabled || event.loginResult != AsyncPlayerPreLoginEvent.Result.ALLOWED) return
+        if (plugin.config.data.proxy.enabled || event.loginResult != Result.ALLOWED) return
         synchronized(hosts) { hosts[event.uniqueId] = event.hostname }
     }
 

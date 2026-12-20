@@ -1,14 +1,21 @@
 import com.xalitoria.util.config.DatabaseType
-import com.xalitoria.util.message.PageMeta
 import com.xalitoria.util.config.YamlFile
 import com.xalitoria.util.config.databaseType
-import com.xalitoria.util.message.SafeFiller
-import com.xalitoria.util.message.TimeWords
+import com.xalitoria.util.strings.PageMeta
+import com.xalitoria.util.strings.SafeFiller
+import com.xalitoria.util.strings.TimeWords
 import com.xalitoria.util.message.toComponent
 import kotlinx.serialization.descriptors.SerialDescriptor
 import kotlinx.serialization.descriptors.StructureKind
 import mc.xalitoria.refer.paper.data.config.MainConfig
+import mc.xalitoria.refer.paper.data.config.MainConfig.Leaderboard
+import mc.xalitoria.refer.paper.data.config.MainConfig.Playtime
+import mc.xalitoria.refer.paper.data.config.MainConfig.Referral
+import mc.xalitoria.refer.paper.data.config.MainConfig.Webhooks
 import mc.xalitoria.refer.paper.data.config.MessageConfig
+import mc.xalitoria.refer.paper.data.config.MessageConfig.Info
+import mc.xalitoria.refer.paper.data.config.MessageConfig.ReferList
+import mc.xalitoria.refer.paper.data.config.MessageConfig.Top
 import net.kyori.adventure.text.Component
 import net.kyori.adventure.text.event.ClickEvent
 import java.nio.file.Files
@@ -43,21 +50,21 @@ class ConfigFile {
 
     @Test
     fun `times may be mixed units`() {
-        val config = MainConfig(playtime = MainConfig.Playtime(requirement = "1h 30m"))
+        val config = MainConfig(playtime = Playtime(requirement = "1h 30m"))
         assertEquals(5400, config.playtime.requirement().inWholeSeconds)
-        assertEquals(0, MainConfig(referral = MainConfig.Referral(window = "0s")).referral.window().inWholeSeconds)
+        assertEquals(0, MainConfig(referral = Referral(window = "0s")).referral.window().inWholeSeconds)
     }
 
     @Test
     fun `a wrong time names the setting`() {
-        val bad = MainConfig(playtime = MainConfig.Playtime(requirement = "two hours"))
+        val bad = MainConfig(playtime = Playtime(requirement = "two hours"))
         val error = assertFailsWith<IllegalArgumentException> { bad.validate() }
         assertTrue("playtime.requirement" in error.message!!, error.message)
-        assertFailsWith<IllegalArgumentException> { MainConfig(playtime = MainConfig.Playtime(requirement = "-5m")).validate() }
-        assertFailsWith<IllegalArgumentException> { MainConfig(playtime = MainConfig.Playtime(requirement = "0s")).validate() }
-        assertFailsWith<IllegalArgumentException> { MainConfig(leaderboard = MainConfig.Leaderboard(refresh = "0s")).validate() }
-        assertFailsWith<IllegalArgumentException> { MainConfig(webhooks = MainConfig.Webhooks(incoming = MainConfig.Webhooks.Incoming(port = 70000))).validate() }
-        assertFailsWith<IllegalArgumentException> { MainConfig(webhooks = MainConfig.Webhooks(outgoing = MainConfig.Webhooks.Outgoing(maxRetries = 11))).validate() }
+        assertFailsWith<IllegalArgumentException> { MainConfig(playtime = Playtime(requirement = "-5m")).validate() }
+        assertFailsWith<IllegalArgumentException> { MainConfig(playtime = Playtime(requirement = "0s")).validate() }
+        assertFailsWith<IllegalArgumentException> { MainConfig(leaderboard = Leaderboard(refresh = "0s")).validate() }
+        assertFailsWith<IllegalArgumentException> { MainConfig(webhooks = Webhooks(incoming = Webhooks.Incoming(port = 70000))).validate() }
+        assertFailsWith<IllegalArgumentException> { MainConfig(webhooks = Webhooks(outgoing = Webhooks.Outgoing(maxRetries = 11))).validate() }
     }
 
     @Test
@@ -94,13 +101,11 @@ class ConfigFile {
         """.trimIndent()
         val custom = MainConfig.YAML.decodeFromString(MessageConfig.serializer(), topYaml)
         val rendered = custom.top.header(filler, PageMeta(2, 5, 10, 42), "this week", "xalirefer top week")
-        val comp = rendered.toComponent()
-        val clicks = collectClicks(comp)
+        val clicks = collectClicks(rendered.toComponent())
         assertTrue(ClickEvent.runCommand("/xalirefer top week 1") in clicks, clicks.toString())
         assertTrue(ClickEvent.runCommand("/xalirefer top week 3") in clicks, clicks.toString())
 
-        val copyComp = MessageConfig().info.addressCopy(filler, "Alice.xalitoria.com").toComponent()
-        val copyClicks = collectClicks(copyComp)
+        val copyClicks = collectClicks(MessageConfig().info.addressCopy(filler, "Alice.xalitoria.com").toComponent())
         assertTrue(ClickEvent.copyToClipboard("Alice.xalitoria.com") in copyClicks, copyClicks.toString())
 
         // Shared placeholders, footer page buttons, `yours`, and blank line omission.
@@ -117,19 +122,19 @@ class ConfigFile {
               footer: "<click:run_command:'/{command} {next_page}'>Next for {player}</click>"
         """.trimIndent()
         val flex = MainConfig.YAML.decodeFromString(MessageConfig.serializer(), flexYaml)
-        val infoValues = MessageConfig.Info.Values(player = "Alice", address = "Alice.xalitoria.com", total = 4, referrals = 3, bonus = 1, position = 2, label = "xalirefer", command = "xalirefer info Alice")
+        val infoValues = Info.Values(player = "Alice", address = "Alice.xalitoria.com", total = 4, referrals = 3, bonus = 1, position = 2, label = "xalirefer", command = "xalirefer info Alice")
         assertEquals("&dAlice &7(4 referrals, #2)", flex.info.header(filler, infoValues))
         assertEquals("", flex.info.position(filler, infoValues))
         assertTrue(ClickEvent.runCommand("/xalirefer info Alice") in collectClicks(flex.info.footer(filler, infoValues).toComponent()))
 
-        val topCtx = MessageConfig.Top.Context(PageMeta(2, 5, 10, 42), period = "this week", periodKey = "week", label = "xalirefer", command = "xalirefer top week")
+        val topCtx = Top.Context(PageMeta(2, 5, 10, 42), period = "this week", periodKey = "week", label = "xalirefer", command = "xalirefer top week")
         val footerClicks = collectClicks(flex.top.footer(filler, topCtx).toComponent())
         assertTrue(ClickEvent.runCommand("/xalirefer top week 1") in footerClicks, footerClicks.toString())
         assertTrue(ClickEvent.runCommand("/xalirefer top week 3") in footerClicks, footerClicks.toString())
         assertTrue(ClickEvent.runCommand("/xalirefer info Alice") in collectClicks(flex.top.entry(filler, 1, "Alice", 4, 3, 1, topCtx).toComponent()))
         assertEquals("&7You are #2 with 4 (this week)", flex.top.yours(filler, 2, "Alice", 4, 3, 1, topCtx))
 
-        val listCtx = MessageConfig.ReferList.Context("Alice", PageMeta(1, 3, 10, 25), label = "xalirefer", command = "xalirefer list")
+        val listCtx = ReferList.Context("Alice", PageMeta(1, 3, 10, 25), label = "xalirefer", command = "xalirefer list")
         assertTrue(ClickEvent.runCommand("/xalirefer list 2") in collectClicks(flex.list.footer(filler, listCtx).toComponent()))
     }
 

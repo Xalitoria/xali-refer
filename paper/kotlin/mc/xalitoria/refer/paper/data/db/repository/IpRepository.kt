@@ -23,6 +23,7 @@ import kotlin.uuid.toKotlinUuid
 object IpRepository {
     /** The most rows [alts] reads, so an address shared by a whole network can't make a command read the table. */
     const val ALT_ROWS = 1000
+    private const val IN_CHUNK = 500
 
     private fun ResultRow.toSighting() = Sighting(
         uuid = this[IpTable.player].toJavaUuid(),
@@ -42,8 +43,8 @@ object IpRepository {
     fun normalize(text: String): String? {
         val clean = text.trim().substringBefore('%').lowercase()
         if (clean.isEmpty() || clean.length > 45 || !clean.all { it.isLetterOrDigit() || it == '.' || it == ':' }) return null
-        // Only a literal with a colon is parsed, which never asks a name server.
-        return if (':' in clean) runCatching { InetAddress.getByName(clean).hostAddress.substringBefore('%').lowercase() }.getOrNull() else clean
+        if (':' !in clean && clean.count { it == '.' } != 3) return null
+        return runCatching { InetAddress.ofLiteral(clean).hostAddress.substringBefore('%').lowercase() }.getOrNull()
     }
 
     /**
@@ -64,7 +65,7 @@ object IpRepository {
                     it[lastSeen] = now
                 }
                 // Another server made the row in the meantime.
-                if (inserted.insertedCount == 0) refresh()
+                if (inserted.insertedCount == 0) refresh().run {}
             }
         }
     }
@@ -90,7 +91,7 @@ object IpRepository {
             .limit(limit).offset(offset)
             .map { it.toSighting() }
         val referrals = referralsOf(rows.map { it.uuid })
-        rows.map { Account(it.uuid, it.name, listOf(it.address), it.lastSeen, referrals[it.uuid]) }
+        rows.map { Account(it.uuid, it.name, [it.address], it.lastSeen, referrals[it.uuid]) }
     }
 
     suspend fun countByAddress(address: String): Long = dbTransaction {
@@ -104,17 +105,18 @@ object IpRepository {
     suspend fun alts(uuid: UUID): List<Account> = dbTransaction {
         val id = uuid.toKotlinUuid()
         val mine = IpTable.selectAll().where { IpTable.player eq id }.map { it[IpTable.address] }
-        if (mine.isEmpty()) return@dbTransaction emptyList()
-        val rows = IpTable.selectAll()
-            .where { (IpTable.address inList mine) and (IpTable.player neq id) }
-            .orderBy(IpTable.lastSeen, SortOrder.DESC)
-            .limit(ALT_ROWS)
-            .map { it.toSighting() }
+        if (mine.isEmpty()) return@dbTransaction []
+        val rows = mine.chunked(IN_CHUNK).flatMap { chunk ->
+            IpTable.selectAll()
+                .where { (IpTable.address inList chunk) and (IpTable.player neq id) }
+                .orderBy(IpTable.lastSeen, SortOrder.DESC)
+                .limit(ALT_ROWS)
+                .map { it.toSighting() }
+        }.sortedByDescending { it.lastSeen }.take(ALT_ROWS)
         val referrals = referralsOf(rows.map { it.uuid })
         // Rows come latest first, so the first of an account has its latest name and time.
-        rows.groupBy { it.uuid }.map { entry ->
-            val sightings = entry.value
-            Account(entry.key, sightings.first().name, sightings.map { it.address }, sightings.first().lastSeen, referrals[entry.key])
+        rows.groupBy { it.uuid }.map { (key, value) ->
+            Account(key, value.first().name, value.map { it.address }, value.first().lastSeen, referrals[key])
         }
     }
 }

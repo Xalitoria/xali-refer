@@ -19,13 +19,15 @@ import kotlin.uuid.toKotlinUuid
 object PlayerRepository {
     private fun ResultRow.toProfile() = Profile(this[PlayerTable.uuid].toJavaUuid(), this[PlayerTable.name])
 
-    /** Makes the row of the player [uuid], or brings their name and time up to date. Joins the transaction it is called in. */
+    /** Makes the row of the player [uuid], or brings their name and time up to date. Blank [name] preserves an existing stored name. Joins the transaction it is called in. */
     internal fun JdbcTransaction.upsertPlayer(uuid: UUID, name: String, now: Long = System.currentTimeMillis()) {
         val id = uuid.toKotlinUuid()
         val refresh = {
             PlayerTable.update({ PlayerTable.uuid eq id }) {
-                it[PlayerTable.name] = name
-                it[nameLower] = name.lowercase()
+                if (name.isNotBlank()) {
+                    it[PlayerTable.name] = name
+                    it[nameLower] = name.lowercase()
+                }
                 it[lastSeen] = now
             }
         }
@@ -38,7 +40,7 @@ object PlayerRepository {
                 it[lastSeen] = now
             }
             // Another server or coroutine inserted it between the two statements.
-            if (inserted.insertedCount == 0) refresh()
+            if (inserted.insertedCount == 0) refresh().run {}
         }
     }
 

@@ -37,6 +37,7 @@ import org.jetbrains.exposed.v1.jdbc.select
 import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.update
 import java.util.UUID
+import kotlin.uuid.Uuid
 import kotlin.uuid.toJavaUuid
 import kotlin.uuid.toKotlinUuid
 
@@ -82,6 +83,18 @@ object ReferralRepository {
         now: Long = System.currentTimeMillis(),
     ): Claim = dbTransaction {
         if (referred == referrer) return@dbTransaction Claim.Self
+        // Reject mutual and transitive circular referrals (A <-> B, A -> B -> C -> A).
+        var cursor: UUID = referrer
+        val visited = HashSet<UUID>()
+        var hops = 0
+        while (hops < 64 && visited.add(cursor)) {
+            val parent = ReferralTable.select(ReferralTable.referrer)
+                .where { (ReferralTable.referred eq cursor.toKotlinUuid()) and ReferralTable.removed.isNull() }
+                .singleOrNull()?.get(ReferralTable.referrer)?.toJavaUuid() ?: break
+            if (parent == referred) return@dbTransaction Claim.Self
+            cursor = parent
+            hops++
+        }
         upsertPlayer(referred, referredName)
         val id = referred.toKotlinUuid()
         val existing = ReferralTable.selectAll().where { ReferralTable.referred eq id }.singleOrNull()?.toReferral()
@@ -106,11 +119,9 @@ object ReferralRepository {
             it[playtime] = 0
             it[announced] = false
         }
-        if (updated == 1) Claim.Switched(existing.referrer)
-        else {
-            val after = ReferralTable.selectAll().where { ReferralTable.referred eq id }.single().toReferral()
-            Claim.Already(after.referrer, after.isRedeemed, after.isRemoved)
-        }
+        if (updated == 1) return@dbTransaction Claim.Switched(existing.referrer)
+        val after = ReferralTable.selectAll().where { ReferralTable.referred eq id }.single().toReferral()
+        Claim.Already(after.referrer, after.isRedeemed, after.isRemoved)
     }
 
     suspend fun get(referred: UUID): Referral? = dbTransaction {
@@ -145,10 +156,13 @@ object ReferralRepository {
     /** The referrals of the players [referred], by player; players without one are left out. Joins the transaction it is called in. */
     internal fun JdbcTransaction.referralsOf(referred: Collection<UUID>): Map<UUID, Referral> {
         if (referred.isEmpty()) return emptyMap()
-        return ReferralTable.selectAll()
-            .where { ReferralTable.referred inList referred.distinct().map { it.toKotlinUuid() } }
+        val ids = referred.distinct().map { it.toKotlinUuid() }
+        val result = HashMap<UUID, Referral>(ids.size)
+        for (chunk in ids.chunked(500)) ReferralTable.selectAll()
+            .where { ReferralTable.referred inList chunk }
             .map { it.toReferral() }
-            .associateBy { it.referred }
+            .forEach { result[it.referred] = it }
+        return result
     }
 
     /** Bundled data loaded in one transaction when a player joins. */
@@ -222,8 +236,7 @@ object ReferralRepository {
         val id = referred.toKotlinUuid()
         val existing = ReferralTable.selectAll().where { ReferralTable.referred eq id }.singleOrNull()?.toReferral()
             ?: return@dbTransaction null
-        val deleted = ReferralTable.deleteWhere { ReferralTable.referred eq id }
-        if (deleted > 0) existing else null
+        if (ReferralTable.deleteWhere { ReferralTable.referred eq id } > 0) existing else null
     }
 
     /** Referrals [referrer] got, newest first, [limit] of them from [offset]. */
@@ -288,17 +301,17 @@ object ReferralRepository {
         }) { it[announced] = true } == 1
     }
 
-    private fun JdbcTransaction.takeUnannounced0(referrerId: kotlin.uuid.Uuid): List<String> {
+    private fun JdbcTransaction.takeUnannounced0(referrerId: Uuid): List<String> {
         val rows = ReferralTable.selectAll()
             .where { (ReferralTable.referrer eq referrerId) and ReferralTable.redeemed.isNotNull() and ReferralTable.removed.isNull() and (ReferralTable.announced eq false) }
             .map { it.toReferral() }
-        if (rows.isEmpty()) return emptyList()
+        if (rows.isEmpty()) return []
         val claimed = rows.filter { row ->
             ReferralTable.update({
                 (ReferralTable.referred eq row.referred.toKotlinUuid()) and (ReferralTable.announced eq false)
             }) { it[announced] = true } == 1
         }
-        if (claimed.isEmpty()) return emptyList()
+        if (claimed.isEmpty()) return []
         val names = names(claimed.map { it.referred })
         return claimed.map { names[it.referred] ?: "?" }
     }
@@ -458,11 +471,9 @@ object ReferralRepository {
     private fun names(uuids: Collection<UUID>): Map<UUID, String> {
         if (uuids.isEmpty()) return emptyMap()
         val result = HashMap<UUID, String>()
-        for (chunk in uuids.distinct().chunked(500)) {
-            PlayerTable.selectAll()
-                .where { PlayerTable.uuid inList chunk.map { it.toKotlinUuid() } }
-                .forEach { result[it[PlayerTable.uuid].toJavaUuid()] = it[PlayerTable.name] }
-        }
+        for (chunk in uuids.distinct().chunked(500)) PlayerTable.selectAll()
+            .where { PlayerTable.uuid inList chunk.map { it.toKotlinUuid() } }
+            .forEach { result[it[PlayerTable.uuid].toJavaUuid()] = it[PlayerTable.name] }
         return result
     }
 

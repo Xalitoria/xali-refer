@@ -1,16 +1,19 @@
 package mc.xalitoria.refer.paper.data.config
 
 import com.charleskorn.kaml.YamlComment
-import com.xalitoria.util.message.PageMeta
-import com.xalitoria.util.message.SafeFiller
-import com.xalitoria.util.message.TimeWords
 import com.xalitoria.util.serial.message.State
+import com.xalitoria.util.strings.CommandMessages
+import com.xalitoria.util.strings.Heading
+import com.xalitoria.util.strings.PageMeta
+import com.xalitoria.util.strings.PeriodLabels
+import com.xalitoria.util.strings.SafeFiller
+import com.xalitoria.util.strings.TimeWords
 import com.xalitoria.util.time.Period
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
 /** What every heading starts with: the same colors in every Xali plugin. */
-private const val HEAD = "{#a0a>}&lXALI{#fff<}&f&lREFER &7>"
+private const val HEAD = "${Heading.PREFIX}REFER${Heading.SUFFIX}"
 
 /** Strips characters that could break out of a quoted MiniMessage click argument such as `<click:run_command:'/{command}'>`. */
 private fun sanitizeCommand(command: String): String = command.filterNot { it in "'\"\\<>\r\n" }
@@ -56,25 +59,25 @@ data class MessageConfig(
     @Serializable
     data class Commands(
         @SerialName("no-permission")
-        val noPermission: String = "You don't have permission to use this command.",
+        val noPermission: String = CommandMessages.NO_PERMISSION,
         @SerialName("player-only")
-        val playerOnly: String = "You must be a player to use this command.",
+        val playerOnly: String = CommandMessages.PLAYER_ONLY,
         @SerialName("player-not-found")
         @YamlComment("Placeholders: {player}")
-        private val playerNotFound: String = "No player called {player} has joined.",
+        private val playerNotFound: String = CommandMessages.PLAYER_NOT_FOUND,
         @SerialName("unknown-period")
         @YamlComment("Placeholders: {period}")
-        private val unknownPeriod: String = "Unknown period: {period}",
-        val reload: String = "Configuration reloaded.",
+        private val unknownPeriod: String = CommandMessages.UNKNOWN_PERIOD,
+        val reload: String = CommandMessages.RELOAD_PASS,
         @SerialName("reload-failed")
         @YamlComment("Placeholders: {reason}")
-        private val reloadFailed: String = "The configuration was not reloaded: {reason}",
+        private val reloadFailed: String = CommandMessages.RELOAD_FAIL,
         @SerialName("menu-unavailable")
         val menuUnavailable: String = "The referral menu is unavailable (XaliMenu is not installed or menu.enabled is false).",
         @SerialName("unexpected-error")
-        val unexpectedError: String = "An unexpected error occurred. Please try again.",
+        val unexpectedError: String = CommandMessages.UNEXPECTED_ERROR,
         @YamlComment("Shown when /<command> admin debug turns the debug log on or off.")
-        val debug: State = State("Debug logging is on.", "Debug logging is off."),
+        val debug: State = State(CommandMessages.DEBUG_ON, CommandMessages.DEBUG_OFF),
     ) {
         fun playerNotFound(filler: SafeFiller, name: String): String = filler.fill(playerNotFound, "player" to name)
         fun unknownPeriod(filler: SafeFiller, period: String): String = filler.fill(unknownPeriod, "period" to period)
@@ -84,7 +87,7 @@ data class MessageConfig(
     /** `/refer help` player and admin command usage lines. */
     @Serializable
     data class Help(
-        val header: String = "$HEAD &dHELP",
+        val header: String = "$HEAD ${CommandMessages.HELP_TITLE}",
         @YamlComment("Player commands. Placeholders: {label}")
         private val lines: String = """
             &d/{label} &7- your referral address and how your referrals are doing
@@ -227,19 +230,19 @@ data class MessageConfig(
                 return filler.fillExcept(
                     template,
                     RAW_KEYS,
-                    "player" to player,
-                    "address" to address,
-                    "total" to total,
+                    "player"    to player,
+                    "address"   to address,
+                    "total"     to total,
                     "referrals" to referrals,
-                    "bonus" to bonus,
-                    "position" to (position ?: ""),
-                    "pending" to pending,
-                    "count" to pending,
+                    "bonus"     to bonus,
+                    "position"  to (position ?: ""),
+                    "pending"   to pending,
+                    "count"     to pending,
                     "referrer" to referrer,
-                    "done" to done,
+                    "done"     to done,
                     "required" to required,
-                    "percent" to percent,
-                    "label" to label,
+                    "percent"  to percent,
+                    "label"   to label,
                     "command" to sanitizeCommand(command),
                 )
             }
@@ -298,9 +301,9 @@ data class MessageConfig(
                     RAW_KEYS,
                     page,
                     command,
-                    "period" to period,
+                    "period"     to period,
                     "period_key" to periodKey,
-                    "label" to label,
+                    "label"      to label,
                     *extra,
                 )
             }
@@ -316,12 +319,28 @@ data class MessageConfig(
             header(filler, Context(page, period = periodText, command = command))
 
         fun entry(filler: SafeFiller, position: Int, player: String, count: Int, referrals: Int, bonus: Int, context: Context): String =
-            context.fill(filler, entry, "position" to position, "player" to player, "count" to count, "referrals" to referrals, "bonus" to bonus)
+            context.fill(
+                filler,
+                entry,
+                "position"  to position,
+                "player"    to player,
+                "count"     to count,
+                "referrals" to referrals,
+                "bonus"     to bonus,
+            )
 
         fun empty(filler: SafeFiller, context: Context): String = context.fill(filler, empty)
 
         fun yours(filler: SafeFiller, position: Int, player: String, count: Int, referrals: Int, bonus: Int, context: Context): String =
-            context.fill(filler, yours, "position" to position, "player" to player, "count" to count, "referrals" to referrals, "bonus" to bonus)
+            context.fill(
+                filler,
+                yours,
+                "position"  to position,
+                "player"    to player,
+                "count"     to count,
+                "referrals" to referrals,
+                "bonus"     to bonus,
+            )
 
         fun footer(filler: SafeFiller, context: Context): String = context.fill(filler, footer)
     }
@@ -358,9 +377,9 @@ data class MessageConfig(
                     rawKeys,
                     page,
                     command,
-                    "player" to player,
+                    "player"   to player,
                     "referrer" to player,
-                    "label" to label,
+                    "label"    to label,
                     *extra,
                 )
             }
@@ -371,8 +390,12 @@ data class MessageConfig(
         fun entry(filler: SafeFiller, player: String, status: String, context: Context): String =
             context.fill(filler, entry, rawKeys = setOf("status"), "player" to player, "status" to status)
 
-        fun progress(filler: SafeFiller, done: String, required: String, percent: Int): String =
-            filler.fill(progress, "done" to done, "required" to required, "percent" to percent)
+        fun progress(filler: SafeFiller, done: String, required: String, percent: Int): String = filler.fill(
+            progress,
+            "done"     to done,
+            "required" to required,
+            "percent"  to percent,
+        )
 
         fun empty(filler: SafeFiller, context: Context): String = context.fill(filler, empty)
 
@@ -382,30 +405,30 @@ data class MessageConfig(
     /** Display names for each leaderboard [com.xalitoria.util.time.Period]. */
     @Serializable
     data class Periods(
-        val day: String = "today",
-        val week: String = "this week",
-        val month: String = "this month",
-        val year: String = "this year",
+        val day: String = PeriodLabels.DAY,
+        val week: String = PeriodLabels.WEEK,
+        val month: String = PeriodLabels.MONTH,
+        val year: String = PeriodLabels.YEAR,
         @SerialName("rolling-day")
-        val rollingDay: String = "in the last 24 hours",
+        val rollingDay: String = PeriodLabels.ROLLING_DAY,
         @SerialName("rolling-week")
-        val rollingWeek: String = "in the last 7 days",
+        val rollingWeek: String = PeriodLabels.ROLLING_WEEK,
         @SerialName("rolling-month")
-        val rollingMonth: String = "in the last 30 days",
+        val rollingMonth: String = PeriodLabels.ROLLING_MONTH,
         @SerialName("rolling-year")
-        val rollingYear: String = "in the last 365 days",
-        val all: String = "of all time",
+        val rollingYear: String = PeriodLabels.ROLLING_YEAR,
+        val all: String = PeriodLabels.ALL,
     ) {
         fun of(period: Period): String = when (period) {
-            Period.DAY -> day
-            Period.WEEK -> week
-            Period.MONTH -> month
-            Period.YEAR -> year
-            Period.ROLLING_DAY -> rollingDay
-            Period.ROLLING_WEEK -> rollingWeek
-            Period.ROLLING_MONTH -> rollingMonth
-            Period.ROLLING_YEAR -> rollingYear
-            Period.ALL -> all
+            DAY           -> day
+            WEEK          -> week
+            MONTH         -> month
+            YEAR          -> year
+            ROLLING_DAY   -> rollingDay
+            ROLLING_WEEK  -> rollingWeek
+            ROLLING_MONTH -> rollingMonth
+            ROLLING_YEAR  -> rollingYear
+            ALL           -> all
         }
     }
 
@@ -450,7 +473,15 @@ data class MessageConfig(
         fun allHeader(filler: SafeFiller, context: Context): String = context.fill(filler, allHeader)
         fun byHeader(filler: SafeFiller, context: Context): String = context.fill(filler, byHeader)
         fun entryOpen(filler: SafeFiller, player: String, referrer: String, done: String, required: String, percent: Int, context: Context): String =
-            context.fill(filler, entryOpen, "player" to player, "referrer" to referrer, "done" to done, "required" to required, "percent" to percent)
+            context.fill(
+                filler,
+                entryOpen,
+                "player"   to player,
+                "referrer" to referrer,
+                "done"     to done,
+                "required" to required,
+                "percent"  to percent,
+            )
         fun entryDone(filler: SafeFiller, player: String, referrer: String, context: Context): String =
             context.fill(filler, entryDone, "player" to player, "referrer" to referrer)
         fun entryRemoved(filler: SafeFiller, player: String, referrer: String, context: Context): String =
@@ -484,7 +515,15 @@ data class MessageConfig(
 
         fun header(filler: SafeFiller, context: Context): String = context.fill(filler, header)
         fun entry(filler: SafeFiller, player: String, referrer: String, done: String, required: String, percent: Int, context: Context): String =
-            context.fill(filler, entry, "player" to player, "referrer" to referrer, "done" to done, "required" to required, "percent" to percent)
+            context.fill(
+                filler,
+                entry,
+                "player"   to player,
+                "referrer" to referrer,
+                "done"     to done,
+                "required" to required,
+                "percent"  to percent,
+            )
         fun empty(filler: SafeFiller, context: Context): String = context.fill(filler, empty)
         fun footer(filler: SafeFiller, context: Context): String = context.fill(filler, footer)
     }
@@ -522,16 +561,16 @@ data class MessageConfig(
                 return filler.fillExcept(
                     template,
                     RAW_KEYS,
-                    "players" to players,
-                    "total" to totalOverride,
+                    "players"         to players,
+                    "total"           to totalOverride,
                     "referrals_total" to total,
-                    "completed" to completed,
-                    "pending" to pending,
-                    "removed" to removed,
-                    "active" to activeOnline,
+                    "completed"       to completed,
+                    "pending"         to pending,
+                    "removed"         to removed,
+                    "active"       to activeOnline,
                     "online_total" to totalOnline,
-                    "bonus" to bonus,
-                    "label" to label,
+                    "bonus"        to bonus,
+                    "label"   to label,
                     "command" to sanitizeCommand(command),
                 )
             }
@@ -595,22 +634,36 @@ data class MessageConfig(
         @YamlComment("Placeholders: {player}")
         private val resetNone: String = "{player} has no referral record to reset.",
         @SerialName("menus-unavailable")
-        val menusUnavailable: String = "XaliMenu is not installed or menu.enabled is false.",
+        val menusUnavailable: String = CommandMessages.MENUS_UNAVAILABLE,
         @SerialName("menus-reset")
         @YamlComment("Placeholders: {menus}")
-        private val menusReset: String = "Restored shipped menus: {menus} (previous files backed up as .conf.bak).",
+        private val menusReset: String = CommandMessages.MENUS_RESET,
         @SerialName("menus-up-to-date")
-        val menusUpToDate: String = "Shipped menus already match the defaults.",
+        val menusUpToDate: String = CommandMessages.MENUS_CURRENT,
         @SerialName("menus-unknown")
         @YamlComment("Placeholders: {menu}, {available}")
-        private val menusUnknown: String = "Unknown shipped menu '{menu}'. Available: {available}",
+        private val menusUnknown: String = CommandMessages.MENUS_UNKNOWN,
     ) {
-        fun given(filler: SafeFiller, player: String, amount: Int, bonus: Int, total: Int): String =
-            filler.fill(given, "player" to player, "amount" to amount, "bonus" to bonus, "total" to total)
-        fun taken(filler: SafeFiller, player: String, amount: Int, bonus: Int, total: Int): String =
-            filler.fill(taken, "player" to player, "amount" to amount, "bonus" to bonus, "total" to total)
-        fun bonusSet(filler: SafeFiller, player: String, bonus: Int, total: Int): String =
-            filler.fill(bonusSet, "player" to player, "bonus" to bonus, "total" to total)
+        fun given(filler: SafeFiller, player: String, amount: Int, bonus: Int, total: Int): String = filler.fill(
+            given,
+            "player" to player,
+            "amount" to amount,
+            "bonus"  to bonus,
+            "total"  to total,
+        )
+        fun taken(filler: SafeFiller, player: String, amount: Int, bonus: Int, total: Int): String = filler.fill(
+            taken,
+            "player" to player,
+            "amount" to amount,
+            "bonus"  to bonus,
+            "total"  to total,
+        )
+        fun bonusSet(filler: SafeFiller, player: String, bonus: Int, total: Int): String = filler.fill(
+            bonusSet,
+            "player" to player,
+            "bonus"  to bonus,
+            "total"  to total,
+        )
         fun redeemed(filler: SafeFiller, player: String): String = filler.fill(redeemed, "player" to player)
         fun notReferred(filler: SafeFiller, player: String): String = filler.fill(notReferred, "player" to player)
         fun alreadyRedeemed(filler: SafeFiller, player: String): String = filler.fill(alreadyRedeemed, "player" to player)
@@ -698,8 +751,8 @@ data class MessageConfig(
                     rawKeys,
                     page,
                     command,
-                    "label" to label,
-                    "player" to player,
+                    "label"   to label,
+                    "player"  to player,
                     "address" to address,
                     *extra,
                 )
@@ -709,12 +762,32 @@ data class MessageConfig(
         fun playerHeader(filler: SafeFiller, context: Context): String = context.fill(filler, playerHeader)
         fun ipHeader(filler: SafeFiller, context: Context): String = context.fill(filler, ipHeader)
         fun altsHeader(filler: SafeFiller, context: Context): String = context.fill(filler, altsHeader)
-        fun playerEntry(filler: SafeFiller, address: String, first: String, last: String, context: Context): String =
-            context.fill(filler, playerEntry, extra = arrayOf("address" to address, "first" to first, "last" to last))
-        fun accountEntry(filler: SafeFiller, player: String, last: String, status: String, context: Context): String =
-            context.fill(filler, accountEntry, rawKeys = setOf("status"), "player" to player, "last" to last, "status" to status)
-        fun altEntry(filler: SafeFiller, player: String, last: String, status: String, addresses: String, context: Context): String =
-            context.fill(filler, altEntry, rawKeys = setOf("status"), "player" to player, "last" to last, "status" to status, "addresses" to addresses)
+        fun playerEntry(filler: SafeFiller, address: String, first: String, last: String, context: Context): String = context.fill(
+            filler,
+            playerEntry,
+            extra = arrayOf(
+                "address" to address,
+                "first"   to first,
+                "last"    to last,
+            ),
+        )
+        fun accountEntry(filler: SafeFiller, player: String, last: String, status: String, context: Context): String = context.fill(
+            filler,
+            accountEntry,
+            rawKeys = setOf("status"),
+            "player" to player,
+            "last"   to last,
+            "status" to status,
+        )
+        fun altEntry(filler: SafeFiller, player: String, last: String, status: String, addresses: String, context: Context): String = context.fill(
+            filler,
+            altEntry,
+            rawKeys = setOf("status"),
+            "player"    to player,
+            "last"      to last,
+            "status"    to status,
+            "addresses" to addresses,
+        )
         fun referral(filler: SafeFiller, status: String, context: Context): String =
             context.fill(filler, referral, rawKeys = setOf("status"), "status" to status)
         fun empty(filler: SafeFiller, context: Context): String = context.fill(filler, empty)

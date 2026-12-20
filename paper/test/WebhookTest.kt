@@ -18,6 +18,7 @@ import mc.xalitoria.refer.paper.webhook.IncomingWebhookHandler
 import mc.xalitoria.refer.paper.webhook.IncomingWebhookServer
 import mc.xalitoria.refer.paper.webhook.WebhookAuth
 import mc.xalitoria.refer.paper.webhook.WebhookDispatcher
+import mc.xalitoria.refer.paper.webhook.WebhookPayload
 import mc.xalitoria.refer.paper.webhook.WebhookReply
 import mc.xalitoria.refer.paper.webhook.WebhookTransport
 import java.net.Socket
@@ -116,15 +117,13 @@ class WebhookTest {
             // Discord embed serialization check.
             val discordCfg = Webhooks.Outgoing(enabled = true, url = "https://discord.com/api/webhooks/1/abc", format = Format.DISCORD)
             val discordDispatcher = WebhookDispatcher(discordCfg, scope, logger, transport)
-            val discordBody = discordDispatcher.serializeBody(
-                mc.xalitoria.refer.paper.webhook.WebhookPayload(
-                    event = "referral_completed",
-                    timestamp = Instant.now().toString(),
-                    referredName = "Bob",
-                    referrerName = "Alice",
-                    total = 3,
-                ),
-            )
+            val discordBody = discordDispatcher.serializeBody(WebhookPayload(
+                event = "referral_completed",
+                timestamp = Instant.now().toString(),
+                referredName = "Bob",
+                referrerName = "Alice",
+                total = 3,
+            ))
             assertTrue("\"embeds\"" in discordBody && "XaliRefer: Referral completed" in discordBody, discordBody)
             discordDispatcher.close()
         } finally {
@@ -246,6 +245,81 @@ class WebhookTest {
                 socket.getOutputStream().flush()
                 val response = socket.getInputStream().readAllBytes().toString(Charsets.US_ASCII)
                 assertTrue(response.startsWith("HTTP/1.1 408"), response)
+            }
+        }
+    }
+
+    @Test
+    fun `canonical hmac timestamps block leading-zero replay bypass and conflicting TE plus CL is rejected with 400`() {
+        val now = 1_700_000_000_000L
+        val secret = "hmac-replay-secret"
+        val auth = Auth(type = AuthType.HMAC_SHA256, secret = secret)
+        val target = "/refer/action"
+        val body = """{"action":"give_bonus","player":"Alice","amount":1}"""
+        val signedHeaders = WebhookAuth.headersForRequest(auth, "POST", target, body, now)
+        val sig = signedHeaders.getValue(WebhookAuth.HEADER_SIGNATURE)
+
+        assertTrue(WebhookAuth.verifyRequest(auth, signedHeaders::get, "POST", target, body, maxSkewSeconds = 300L, nowMillis = now))
+        // Leading-zero or +-prefixed representations of the same epoch timestamp must be rejected so seenHmacs cannot be bypassed.
+        assertFalse(WebhookAuth.verifyRequest(
+            auth,
+            { name ->
+                when {
+                    name.equals(WebhookAuth.HEADER_TIMESTAMP, ignoreCase = true) -> "0$now"
+                    name.equals(WebhookAuth.HEADER_SIGNATURE, ignoreCase = true) -> sig
+                    else -> null
+                }
+            },
+            "POST",
+            target,
+            body,
+            maxSkewSeconds = 300L,
+            nowMillis = now,
+        ))
+        assertFalse(WebhookAuth.verifyRequest(
+            auth,
+            { name ->
+                when {
+                    name.equals(WebhookAuth.HEADER_TIMESTAMP, ignoreCase = true) -> "+$now"
+                    name.equals(WebhookAuth.HEADER_SIGNATURE, ignoreCase = true) -> sig
+                    else -> null
+                }
+            },
+            "POST",
+            target,
+            body,
+            maxSkewSeconds = 300L,
+            nowMillis = now,
+        ))
+
+        val bearer = Auth(type = AuthType.BEARER, token = "tok")
+        val handler = object : IncomingWebhookHandler {
+            override suspend fun profile(player: String) = null
+            override suspend fun online(includeAll: Boolean) = "{}"
+            override suspend fun leaderboard(period: String, limit: Int) = "{}"
+            override suspend fun stats() = "{}"
+            override suspend fun action(request: IncomingActionRequest) = IncomingActionResponse(true, "ok")
+        }
+        IncomingWebhookServer(
+            Webhooks.Incoming(enabled = true, host = "127.0.0.1", port = 0, auth = bearer),
+            handler,
+            logger,
+        ).use { server ->
+            assertTrue(server.start())
+            Socket("127.0.0.1", server.boundPort).use { socket ->
+                socket.soTimeout = 3_000
+                val smuggled =
+                    "POST /refer/action HTTP/1.1\r\n" +
+                        "Host: localhost\r\n" +
+                        "Authorization: Bearer tok\r\n" +
+                        "Transfer-Encoding: chunked\r\n" +
+                        "Content-Length: 5\r\n" +
+                        "\r\n" +
+                        "0\r\n\r\n"
+                socket.getOutputStream().write(smuggled.toByteArray(Charsets.US_ASCII))
+                socket.getOutputStream().flush()
+                val response = socket.getInputStream().readAllBytes().toString(Charsets.US_ASCII)
+                assertTrue(response.startsWith("HTTP/1.1 400"), response)
             }
         }
     }

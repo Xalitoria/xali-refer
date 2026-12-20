@@ -55,8 +55,7 @@ class XaliRefer @JvmOverloads constructor(
         val player = event.player
         val host = player.virtualHost.map { it.hostString.lowercase().trimEnd('.') }.orElse(null)
         if (host.isNullOrEmpty() || host.length > Protocol.MAX_HOST) return
-        val server = player.currentServer.orElse(null) ?: return
-        server.sendPluginMessage(channel, Protocol.seal(secret, Joined(player.uniqueId, host)))
+        player.currentServer.orElse(null)?.sendPluginMessage(channel, Protocol.seal(secret, Joined(player.uniqueId, host)))
     }
 
     @Subscribe

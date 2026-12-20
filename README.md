@@ -1,12 +1,13 @@
 # XaliRefer
 
-**XaliRefer** is a referral system for Paper and Folia with a small Velocity plugin. A player shares an address made of their
-name, such as `audizian.xalitoria.com`. A new player who joins with it is referred by them, and once the new player has
-played long enough the referral is complete: the referrer gets a point, both are told, events and webhooks fire, and the
-commands you configure run (a reward, say).
+**XaliRefer** is a referral plugin for Paper and Folia with a small Velocity helper. Players share a custom server address built from their username, such as `audizian.xalitoria.com`. When a new player joins using that address and plays long enough, the referral completes: the referrer earns a point, both players are notified, events and webhooks fire, and your configured reward commands run.
 
-"Played long enough" means **active** time. A player who stands in a farm or leaves the game open does not earn it. The
-time is counted by [XaliPlaytime](../playtime/README.md), which this plugin needs, see [How time is counted](#how-time-is-counted).
+"Played long enough" means **active** playtime. Standing in an AFK farm or leaving the game open does not count. [XaliPlaytime](../playtime/README.md) tracks the active time and is required — see [How time is counted](#how-time-is-counted).
+
+**AI assistance:** We use AI to help write code, tests, and docs. A human carefully reviews and tests everything before release.
+
+> [!WARNING]
+> **0.x.x versions can break things:** This project is still on a `0.x.x` version and in active development. Configs, commands, APIs, and saved data can change or break between updates, so always back up your server and check the release notes or recent commits before updating.
 
 ## Contents
 
@@ -23,13 +24,16 @@ time is counted by [XaliPlaytime](../playtime/README.md), which this plugin need
   [From a version that counted the time itself](#from-a-version-that-counted-the-time-itself)
 - [Development](#development)
 - [See also](#see-also)
+- [External resources](#external-resources)
+- [License](#license)
 
 ## Installation
 
 ### Requirements
 
-| Plugin | Needed | Purpose |
+| Software | Needed | Purpose |
 |---|---|---|
+| Paper or Folia 26.2+ | Yes | The Minecraft server (requires Java 25). |
 | [XaliPlaytime](../playtime/README.md) | Yes | Counts the active time that a referral needs. It enables first and hands the time over through its API. |
 | Velocity plugin (`xali-refer-<version>-velocity.jar`) | Behind Velocity | Tells the servers which address a player joined with. Without a proxy, set `proxy.enabled: false` and the server reads it itself. |
 | PlaceholderAPI | No | The `%xrefer_...%` placeholders (also used by shipped menus and ConditionalEvents). |
@@ -40,7 +44,7 @@ time is counted by [XaliPlaytime](../playtime/README.md), which this plugin need
 The domain has to reach the server like the main address does: a wildcard DNS record (`*.xalitoria.com`) pointing at the
 proxy (or the server) makes every `<name>.xalitoria.com` work.
 
-LuckPerms is not needed any more. The data is kept in a database of its own, see [Database](#database).
+LuckPerms is not needed anymore. The data is kept in a database of its own, see [Database](#database).
 
 ### Modules
 
@@ -73,23 +77,17 @@ Delete the jars. `plugins/XaliRefer/` and the tables `<prefix>player`, `<prefix>
 
 ## How it works
 
-1. The new player connects with `audizian.xalitoria.com`. Velocity knows the address they typed (a server behind it sees only
-   the proxy's), and sends it, signed, to the server they land on. Without a proxy the server takes it from the connection.
-2. The server finds the player the first part of the address names (case does not matter) among the players it has seen
-   (or, for one who last played before the plugin was installed, that the server remembers), fires `ReferralClaimEvent`, and
-   records the referral. A player can only **complete one referral**. With `referral.lock-in: true` (the default), they are
-   locked in to the first valid referrer they join with and told they can't switch; with `referral.lock-in: false`, joining
-   with another valid referrer's address before completion switches to that referrer and overwrites their existing referral
-   playtime with `0`. It is refused when the referrer is the player themselves (they are told so, once per visit to the
-   network, and can never earn time on their own referral), is unknown (has never logged in before), or when a new claim
-   arrives after `referral.window`. Alts are allowed: accounts that share an address are logged for a person to review (see
-   [the address log](#the-address-log-and-review)).
-3. While the referred player plays, XaliPlaytime counts their active time and hands it over; it is added to the referral in the database.
-4. At `playtime.requirement`, `ReferralCompleteEvent` fires, the referral completes exactly once across all servers sharing
-   the database, `ReferralCompletedEvent` fires, XaliMenu's `xalirefer:completed` activator triggers, configured console
-   commands run, and Redis/webhooks are notified.
+1. The new player connects with `audizian.xalitoria.com`. Velocity reads the address they typed (backend servers normally only see the proxy) and sends it to the server in a signed plugin message (a hidden message between Paper and Velocity). Without a proxy, Paper reads the address directly from the connection.
+2. The server checks the address and claims the referral:
+   - **Matching the referrer:** Looks up the username before the domain (case-insensitive) among players the server has seen, fires `ReferralClaimEvent`, and saves the referral.
+   - **One completion per player:** Each player can complete only one referral.
+   - **Lock-in vs switching:** With `referral.lock-in: true` (the default), the player is locked to the first valid referrer they join with and told they cannot switch. With `referral.lock-in: false`, joining with another valid referrer's address before completion switches referrers and resets their referral playtime to `0`.
+   - **When a claim is refused:** Self-referrals (warned once per visit and never credited), unknown players who have never joined, or claims arriving after `referral.window`.
+   - **Alts:** Allowed. Accounts sharing an IP address are recorded for staff review in [the address log](#the-address-log-and-review).
+3. While the referred player plays, XaliPlaytime counts their active time and passes it to XaliRefer, which adds it to the referral in the database.
+4. Once they reach `playtime.requirement`, `ReferralCompleteEvent` fires. The referral completes exactly once across all servers sharing the database, `ReferralCompletedEvent` fires, XaliMenu's `xalirefer:completed` activator triggers, your console reward commands run, and Redis/webhooks are notified.
 
-The referrer is told when it happens (including across servers immediately when Redis is enabled), or the next time they join if they were away.
+The referrer is notified right away (including across servers when Redis is enabled), or the next time they join if they were offline.
 
 ## How time is counted
 
@@ -99,9 +97,7 @@ they have one that is open, and completes it when the total reaches `playtime.re
 AFK threshold, the judging of AFK machines) is XaliPlaytime's to decide: see [How time is counted](../playtime/README.md#how-time-is-counted)
 there and its `counting` settings.
 
-So a referral completes up to one `save-interval` after the last needed second. What a player is shown (`/refer`,
-`/refer list`, `/refer admin online`, the placeholders) is better than that: it adds the time that has been earned since the
-last save, counted from the saved timestamps at the moment of asking, so it moves while they play and does not wait for a save.
+Because XaliPlaytime saves on `counting.save-interval`, a referral completes within one save interval after the final required second. Commands and placeholders (`/refer`, `/refer list`, `/refer admin online`, and `%xrefer_*%`) stay live in real time by adding unsaved playtime since the last save.
 
 ## Configuration
 
@@ -159,12 +155,14 @@ completion:
 
 ### Messages
 
-`language/<language>.yml` uses named, localized placeholders (`SafeFiller` / `LocalizedPlaceholders` in [util](../util/README.md)) and MiniMessage formatting. Any template left empty `""` is omitted, and every line of a view shares its context placeholders:
+`language/<language>.yml` uses named, localized placeholders (`SafeFiller` and `LocalizedPlaceholders` in [util](../util/README.md)) and MiniMessage formatting. Any template left empty (`""`) is skipped, and every line in a section shares its placeholders. Clickable page buttons like `<click:run_command:'/{command} {next_page}'>>></click>` work in both headers and footers.
 
-- **`info`**: `header`, `address`, `count`, `position`, `pending-count`, `progress`, `referral-done`, `referral-removed`, `no-referral`, and optional `footer` all share `{player}`, `{address}`, `{total}`, `{referrals}`, `{bonus}`, `{position}`, `{pending}` (`{count}`), `{referrer}`, `{done}`, `{required}`, `{percent}`, `{label}`, and `{command}`.
-- **`top`**: `header`, `entry`, `empty`, optional `yours`, and optional `footer` all share `{period}`, `{period_key}`, `{previous_page}`, `{current_page}`, `{next_page}`, `{last_page}`, `{per_page}`, `{elements}`, `{label}`, and `{command}` (so clickable page buttons such as `<click:run_command:'/{command} {next_page}'>>></click>` work in both `header` and `footer`), plus `{position}`, `{player}`, `{count}`, `{referrals}`, and `{bonus}` on `entry` and `yours`.
-- **`list`, `online`, `pending`, `log`**: `header`, entries, `empty`, and optional `footer` all share `{previous_page}`, `{current_page}`, `{next_page}`, `{last_page}`, `{per_page}`, `{elements}`, `{label}`, and `{command}` (plus `{player}`, `{referrer}`, or `{address}` where applicable).
-- **`stats`**: `header`, `players`, `referrals`, `online`, `bonus`, and optional `footer` all share `{players}`, `{total}`, `{referrals_total}`, `{completed}`, `{pending}`, `{removed}`, `{active}`, `{online_total}`, `{bonus}`, `{label}`, and `{command}`.
+| Section | Templates | Shared placeholders |
+|---|---|---|
+| `info` | `header`, `address`, `count`, `position`, `pending-count`, `progress`, `referral-done`, `referral-removed`, `no-referral`, optional `footer` | `{player}`, `{address}`, `{total}`, `{referrals}`, `{bonus}`, `{position}`, `{pending}` (`{count}`), `{referrer}`, `{done}`, `{required}`, `{percent}`, `{label}`, `{command}` |
+| `top` | `header`, `entry`, `empty`, optional `yours`, optional `footer` | `{period}`, `{period_key}`, `{previous_page}`, `{current_page}`, `{next_page}`, `{last_page}`, `{per_page}`, `{elements}`, `{label}`, `{command}` (plus `{position}`, `{player}`, `{count}`, `{referrals}`, `{bonus}` on `entry` and `yours`) |
+| `list`, `online`, `pending`, `log` | `header`, entries, `empty`, optional `footer` | `{previous_page}`, `{current_page}`, `{next_page}`, `{last_page}`, `{per_page}`, `{elements}`, `{label}`, `{command}` (plus `{player}`, `{referrer}`, or `{address}` where relevant) |
+| `stats` | `header`, `players`, `referrals`, `online`, `bonus`, optional `footer` | `{players}`, `{total}`, `{referrals_total}`, `{completed}`, `{pending}`, `{removed}`, `{active}`, `{online_total}`, `{bonus}`, `{label}`, `{command}` |
 
 ### Database
 
@@ -183,25 +181,38 @@ a referrer by name), `referral` (one row per referred player, with the active ti
 
 ### Redis
 
-When `redis.enable: true` (built on `com.xalitoria:redis`), every server pointing at the same Redis host and `redis.prefix`
-(default `xalirefer`) shares:
+Redis is an optional fast shared memory server. Turn on `redis.enable: true` (using `com.xalitoria.util:redis`) on every server with the same host and `prefix` to sync across your network:
 
-- **Instant cache invalidations and leaderboard refreshes** on claims, switches, completions, bonus changes, removals, restores, and resets.
-- **Instant cross-server completion alerts**: if a player completes someone's referral on Survival while the referrer is on Lobby, Lobby immediately notifies the referrer and marks the completion announced in the database.
-- **Newest-save-wins locale syncing** (`<prefix>:messages`) without overwriting local files on disk.
+**File** `plugins/XaliRefer/config.yml`
 
-If Redis is temporarily unreachable, the plugin warns once and continues operating against the database and local caches until Redis reconnects.
+```yaml
+redis:
+  enable: true
+  host: localhost
+  port: 6379
+  username: "" # empty when Redis has no ACL users
+  password: ""
+  ssl: false
+  prefix: xalirefer
+```
+
+- **Instant cache and leaderboard updates (`<prefix>:events`):** Claims, switches, completions, bonus edits, removals, restores, and resets refresh on every server right away.
+- **Instant cross-server completion alerts:** If someone finishes a referral on Survival while their referrer is on Lobby, Lobby notifies the referrer immediately and marks it announced in the database.
+- **Shared language files (`<prefix>:messages`):** Synced through a newest-save-wins `VersionedHash` (a version-checked Redis hash) without overwriting local files on disk.
+
+If Redis is temporarily unreachable, the plugin warns once and keeps working against the database and local caches until Redis reconnects.
 
 ## Usage
 
 ### Commands
 
-`/xalirefer`, also `/refer`, `/xrefer`, `/referral`, `/xreferral`, `/ref`, `/xref` and `/xalireferral`.
+`/xalirefer`, also `/refer`, `/xrefer`, `/referral`, `/xreferral`, `/ref`, `/xref`, and `/xalireferral`.
 
 | Command | Effect |
 |---|---|
-| `/refer` or `/refer info [player]` | The address, referrals, place on the leaderboard and, for yourself, how far your own referral is (or opens the menu when `menu.open-on-root: true`). |
-| `/refer ip` | The address to share. |
+| `/refer` or `/refer info [player]` | Show your referral address, count, leaderboard rank, and own referral progress (or open the menu when `menu.open-on-root: true`). |
+| `/refer help` | Show the command help list (includes admin commands for staff). |
+| `/refer ip` | Show your shareable referral address. |
 | `/refer top [period] [page]` | Who has the most referrals. A [period](#periods) is `day`, `week`, `month`, `year`, `rolling_day`, `rolling_week`, `rolling_month`, `rolling_year` or `all` (the default). |
 | `/refer list [page]` | Your referrals, and how far each one is. |
 | `/refer menu [top]` | Open the referral hub or top referrers menu (requires XaliMenu). |
@@ -265,7 +276,7 @@ With PlaceholderAPI, `%xrefer_...%`. Everything is answered from memory, never b
 | `referrer_address`, `referrer_ip` | The referrer's address, `<referrer>.<domain>`; empty when there is none. |
 | `status` | Player's own referral state: `none`, `open`, `done`, `removed` (empty while loading offline). |
 | `count`, `count_referrals`, `count_bonus` | Total, completed referrals in it, and bonus in it. |
-| `pending` | Number of referrals of this player that are still playing towards completion. |
+| `pending` | Number of referrals of this player that are still playing toward completion. |
 | `online_active` | Number of visible online players currently working on an open referral (respects staff vanish for the requesting player; hides vanished when no player is supplied). |
 | `position`, `position_<period>` | Place on the leaderboard of all time, or of a [period](#periods): `position_week`; empty when not on it. |
 | `count_<period>` | The referrals the player completed in a [period](#periods): `count_month`, `count_rolling_week`. `0` when none. A bonus is not in it. |
@@ -303,26 +314,62 @@ When XaliMenu is installed and `menu.enabled: true`, XaliRefer registers `plugin
 - **Completer**: `xalirefer:periods` (usable as `@xalirefer:periods` in custom menu commands).
 - **Activator**: `xalirefer:completed` (`role = "referrer"|"referred"|"any"`), with values `role`, `player`, `player_uuid`, `referrer`, `referrer_uuid`, `total`.
 
-Edit `plugins/XaliRefer/menus/*.conf` freely and run `/xmenu reload`; existing files are never overwritten unless you run
-`/refer admin menus reset [refer|top]` (which backs up your copy as `.conf.bak`).
+Edit `plugins/XaliRefer/menus/*.conf` freely and run `/xmenu reload`; existing files are never overwritten unless you run `/refer admin menus reset [refer|top]` (which backs up your copy as `.conf.bak`).
+
+```hocon
+items {
+  share-ip {
+    material = "paper"
+    slot = 13
+    name = "&dShare Your Referral IP"
+    lore = ["&7Address: &f%xrefer_address%"]
+    click.any.actions = [{ type = "xalirefer:share" }]
+  }
+}
+```
 
 ## Webhooks
 
 ### Outgoing webhooks
 
-Set `webhooks.outgoing.enabled: true` and `webhooks.outgoing.url` to an `https://` endpoint (or `http://` only with
-`allow-insecure-http: true`).
+Set `webhooks.outgoing.enabled: true` and point `webhooks.outgoing.url` at an `https://` endpoint (use `http://` only with `allow-insecure-http: true`):
 
-- **Formats**: `json` (structured `WebhookPayload`) or `discord` (colored Discord embeds).
-- **Authentication** (`webhooks.outgoing.auth.type`): `none`, `bearer`, `header`, `basic`, or `hmac-sha256` (sends `X-XaliRefer-Timestamp` and `X-XaliRefer-Signature: sha256=<hex>` over `<timestamp>.<body>`).
-- **Events filter** (`webhooks.outgoing.events`, empty sends all): `referral_claimed`, `referral_switched`, `referral_completed`, `referral_removed`, `referral_restored`, `referral_reset`, `bonus_changed`, `raffle_drawn`.
-- **Reliability**: bounded async queue, exponential backoff on 5xx/network errors, and RFC 9110 `Retry-After` cooldown handling on HTTP 429.
+**File** `plugins/XaliRefer/config.yml`
+
+```yaml
+webhooks:
+  outgoing:
+    enabled: true
+    url: https://example.com/webhooks/refer
+    allow-insecure-http: false
+    format: json               # json or discord
+    events: []                 # empty = all events
+    timeout-seconds: 10
+    max-retries: 3
+    auth:
+      type: hmac-sha256        # none, bearer, header, basic, hmac-sha256
+      secret: change-me
+```
+
+- **Formats:** `json` (structured `WebhookPayload`) or `discord` (colored Discord embeds).
+- **Authentication (`webhooks.outgoing.auth.type`):** `none`, `bearer`, `header`, `basic`, or `hmac-sha256` (a secret tamper-proof stamp sent in `X-XaliRefer-Timestamp` and `X-XaliRefer-Signature: sha256=<hex>` over `<timestamp>.<body>`).
+- **Event filter (`webhooks.outgoing.events`, empty sends all):** `referral_claimed`, `referral_switched`, `referral_completed`, `referral_removed`, `referral_restored`, `referral_reset`, `bonus_changed`, `raffle_drawn`.
+- **Reliability:** Bounded background queue, automatic backoff on `5xx`/network errors, and HTTP `429 Retry-After` cooldowns when a receiver asks it to slow down.
 
 ### Incoming webhooks
 
-Set `webhooks.incoming.enabled: true` to start a lightweight authenticated HTTP server (default `127.0.0.1:8194`).
-`auth.type: none` or blank credentials are **refused** so an enabled server is never exposed without authentication.
-For `hmac-sha256`, sign `v1\n<METHOD>\n<raw-path-and-query>\n<body>` with `X-XaliRefer-Timestamp` and `X-XaliRefer-Signature`.
+Set `webhooks.incoming.enabled: true` to start a small built-in HTTP server (default `127.0.0.1:8194`). `auth.type: none` or blank credentials are **refused** so an open server is never exposed.
+
+For `hmac-sha256`, compute `HMAC-SHA256(secret, "<timestamp>.v1\n<METHOD>\n<raw-path-and-query>\n<body>")` and send `X-XaliRefer-Timestamp` and `X-XaliRefer-Signature: sha256=<hex>`. Requests are checked in timing-safe (constant-time) comparison and deduplicated to block replay attacks.
+
+Example string to sign for a `GET` request (note the trailing newline for an empty body):
+
+```text
+1735689600000.v1
+GET
+/refer/profile?player=Steve
+
+```
 
 | Endpoint | Method | Auth | Description |
 |---|---|---|---|
@@ -333,14 +380,25 @@ For `hmac-sha256`, sign `v1\n<METHOD>\n<raw-path-and-query>\n<body>` with `X-Xal
 | `/refer/stats` | `GET` | Yes | Aggregate server referral statistics. |
 | `/refer/action` | `POST` | Yes | Execute JSON action: `give_bonus`, `take_bonus`, `set_bonus`, `redeem`, `set_referrer`, `remove`, `restore`, `reset`. |
 
+Example `curl` request (bearer auth):
+
+```console
+user $ curl -X POST "http://127.0.0.1:8194/refer/action" \
+  -H "Authorization: Bearer my-secret-token" \
+  -H "Content-Type: application/json" \
+  -d '{"action":"give_bonus","player":"Steve","amount":1}'
+```
+
 ## API and ConditionalEvents
 
 Other Paper plugins can obtain `XaliReferApi.get()` (from Bukkit's `ServicesManager`) or listen to asynchronous Bukkit
 events in `net.xalitoria.refer.event.*`:
 
-| Event | Cancellable | Key getters |
+All 6 cancelable events also expose `getCancelReason()` and `setCancelReason(String)`.
+
+| Event | Cancelable | Key getters |
 |---|---|---|
-| `ReferralClaimEvent` | Yes | `getPlayer()`, `getPlayerUuid()`, `getPlayerName()`, `getReferrerUuid()`, `getReferrerName()`, `getHost()`, `isSwitch()`, `getSource()` |
+| `ReferralClaimEvent` | Yes | `getPlayer()`, `getPlayerUuid()`, `getPlayerName()`, `getReferrerUuid()`, `getReferrerName()`, `getPreviousReferrerUuid()`, `getPreviousReferrerName()`, `getHost()`, `isSwitch()`, `getSource()` |
 | `ReferralCompleteEvent` | Yes | `getPlayer()`, `getReferredPlayer()`, `getReferrerPlayer()`, `getReferredUuid()`, `getReferredName()`, `getReferrerUuid()`, `getReferrerName()`, `getPlaytimeMillis()`, `getSource()` |
 | `ReferralCompletedEvent` | No | Same as above plus `getReferrerTotal()` |
 | `ReferralRemoveEvent` | Yes | `getPlayer()`, `getReferredUuid()`, `getReferredName()`, `getReferrerUuid()`, `getReferrerName()`, `getRemovedBy()` |
@@ -389,11 +447,16 @@ Events:
 Database tables are 100% compatible — no SQL migration is required. Because XaliRefer never overwrites existing YAML files,
 follow these optional steps if you want to adopt the new 0.7.0 features:
 
-1. **Replace both jars**: install `xali-refer-0.7.0-paper.jar` on Paper/Folia servers and `xali-refer-0.7.0-velocity.jar` on Velocity.
-2. **Permissions (optional)**: grant `xalirefer.vanish.bypass` to senior staff who should see vanished players in `/refer admin online`, `/refer admin stats`, `%xrefer_online_active%`, and tab completions (PremiumVanish/SuperVanish `canSee` permissions already work automatically).
-3. **Config (`plugins/XaliRefer/config.yml`)**: existing files load cleanly with defaults (`menu.enabled: true`, `menu.open-on-root: false`, `redis.enable: false`, `webhooks.*.enabled: false`). Add `menu`, `redis`, or `webhooks` blocks only if you want to customize or enable them (or rename `config.yml` and reload to inspect all newly commented defaults).
-4. **Language (`plugins/XaliRefer/language/en-us.yml`)**: 0.7.0 upgrades the language schema to match XaliPlaytime — named localized placeholders (`{player}`, `{referrer}`, `{count|number}`, `{count|plural:...,...}` instead of `{0}`/`{1}`), modular sections (`help`, `top`, `list`, `periods`, `online`, `pending`, `stats`) with optional `footer` lines, clickable pagination (`{command}`, `{previous_page}`, `{next_page}`), click-to-copy MiniMessage tags on `info.address` and `info.address-copy`, strictly kebab-case keys, and backslash-free YAML formatting. Back up and regenerate `language/en-us.yml` (or update your existing file to the new named placeholders and sections), then run `/refer admin reload`.
-5. **XaliMenu (optional)**: if XaliMenu is installed, `plugins/XaliRefer/menus/refer.conf` and `top.conf` are written automatically on first start. Set `menu.open-on-root: true` if you want `/refer` to open the GUI directly instead of chat info.
+1. **Replace both jars:** Install `xali-refer-<version>-paper.jar` on Paper/Folia servers and `xali-refer-<version>-velocity.jar` on Velocity.
+2. **Permissions (optional):** Grant `xalirefer.vanish.bypass` to senior staff who should see vanished players in `/refer admin online`, `/refer admin stats`, `%xrefer_online_active%`, and tab completions (PremiumVanish/SuperVanish `canSee` permissions already work automatically).
+3. **Config (`plugins/XaliRefer/config.yml`):** Existing files load cleanly with defaults (`menu.enabled: true`, `menu.open-on-root: false`, `redis.enable: false`, `webhooks.*.enabled: false`). Add `menu`, `redis`, or `webhooks` blocks only if you want to customize or enable them (or rename `config.yml` and reload to inspect all commented defaults).
+4. **Language (`plugins/XaliRefer/language/en-us.yml`):** `0.7.0`+ updates the language schema to match XaliPlaytime:
+   - **Named placeholders:** Uses `{player}`, `{referrer}`, `{count|number}`, and `{count|plural:...,...}` instead of `{0}`/`{1}`.
+   - **Modular sections:** Adds `help`, `top`, `list`, `periods`, `online`, `pending`, and `stats` with optional `footer` lines.
+   - **Interactive chat:** Adds clickable page buttons (`{command}`, `{previous_page}`, `{next_page}`) plus click-to-copy tags on `info.address` and `info.address-copy`.
+   - **Clean YAML:** Uses kebab-case keys and backslash-free formatting.
+   - **How to update:** Back up and delete or rename `language/en-us.yml`, then run `/refer admin reload` to generate a fresh file (or update your existing keys by hand).
+5. **XaliMenu (optional):** If XaliMenu is installed, `plugins/XaliRefer/menus/refer.conf` and `top.conf` are written automatically on first start. Set `menu.open-on-root: true` if you want `/refer` to open the menu directly instead of chat info.
 
 ### Upgrading from the first XaliRefer
 
@@ -403,10 +466,7 @@ and `messages.yml` are not read; `config.yml` and `language/en-us.yml` replace t
 
 ### From a version that counted the time itself
 
-Earlier versions counted the time in this plugin. It is XaliPlaytime's now, so install that too: the plugin does not enable without
-it. `playtime.afk-threshold`, `check-interval`, `save-interval` and `machines.*` are gone from `config.yml` (they are
-ignored, and not written again): set the same in XaliPlaytime's `counting` section. The time a referral has already earned is kept.
-`/refer admin save` is gone with them; `/xaliplaytime admin save` writes the time of the players online, and passes it on.
+Earlier versions tracked playtime inside XaliRefer itself. Playtime tracking now lives in **XaliPlaytime**, so you must install XaliPlaytime too (XaliRefer will not enable without it). The old `playtime.afk-threshold`, `check-interval`, `save-interval`, and `machines.*` keys in `config.yml` are ignored—configure them under `counting` in XaliPlaytime instead. Any playtime a referral already earned stays intact, and `/xaliplaytime admin save` replaces the old `/refer admin save`.
 
 ## Development
 
@@ -418,9 +478,9 @@ ignored, and not written again): set the same in XaliPlaytime's `counting` secti
 | `refer/common` (`com.xalitoria.refer.protocol`) | `Protocol.kt`: the channel name and the signed message the proxy sends. No platform API; targets Java 17. |
 | `refer/velocity` | `XaliRefer.kt`: reads the host a player typed and sends it, signed, to the server they land on (using `util/velocity`'s `forwardingSecret`). |
 | `refer/paper` `XaliRefer.kt`, `ReferRuntime.kt` | Composition root and testable runtime contract. |
-| `api`, `command`, `listener`, `proxy` | `ReferApiImpl`, `ReferCommand` (Brigadier), `PlayerListener`, `ProxyLink`. |
+| `api`, `command`, `listener`, `proxy` | `ReferApiImpl`, `ReferCommand` (Brigadier, Minecraft's command system), `PlayerListener`, `ProxyLink`. |
 | `external` | Optional plugin hooks: `ReferExpansion` (PlaceholderAPI), `MenuHook` & `ShippedMenus` (XaliMenu), `VanishHook` (PremiumVanish/SuperVanish), `ConditionalEventsHook`. |
-| `redis`, `webhook` | `RedisSync` (`com.xalitoria:redis`), `WebhookDispatcher`, `IncomingWebhookServer`, and `WebhookAuth`. |
+| `redis`, `webhook` | `RedisSync` (`com.xalitoria.util:redis`), `WebhookDispatcher`, `IncomingWebhookServer`, and `WebhookAuth`. |
 | `service/ReferralService.kt` | Referral rules, reactive `StateFlow`/`SharedFlow`, vanish-safe online queries, event dispatch, and caches. |
 | `data/config`, `data/db`, `data/model` | `MainConfig`, `MessageConfig`, Exposed tables and repositories, and model classes. |
 
@@ -461,4 +521,4 @@ user $ scripts/xali test refer
 
 ## License
 
-Copyright (C) 2026 Xalitoria. Licensed under the **GNU General Public License v3.0 or later** (`GPL-3.0-or-later`), see [`LICENSE`](LICENSE). The `api` module is licensed under the **GNU Lesser General Public License v3.0 or later** (`LGPL-3.0-or-later`), see [`api/LICENSE`](api/LICENSE).
+Copyright (C) 2026 Xalitoria. Licensed under the **GNU General Public License v3.0 or later** (`GPL-3.0-or-later`), see [`LICENSE`](LICENSE). The `api` module is licensed under the **Mozilla Public License Version 2.0** (`MPL-2.0`), see [`api/LICENSE`](api/LICENSE).
